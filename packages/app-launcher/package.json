@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "type": "module",
   "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
-  "devDependencies": { "@earendil-works/pi-roam": "1.10.0", "typescript": "^5.8.0", "@types/node": "^22.0.0", "@types/react": "^19.0.0" },
+  "devDependencies": { "@earendil-works/pi-roam": "^1.10.0", "typescript": "^5.8.0", "@types/node": "^22.0.0", "@types/react": "^19.0.0" },
   "scripts": { "check": "tsc --noEmit", "test": "node --test test/*.test.ts" }
 }
