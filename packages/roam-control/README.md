@@ -49,4 +49,4 @@ List rows contain `workspace`, `name`, `path` and `activity`. The sign-in flow p
 
 ## Development
 
-From this directory, run `python3 -m unittest discover -s test -v` for CLI tests against a local HTTP stand-in. With the npm development dependencies installed, `npm run check` type-checks the plugin; `pi-roam plugin check .` checks its manifest.
+From this directory, run `python3 -m unittest discover -s test -v` for CLI tests against a local HTTP stand-in. With the npm development dependencies installed, `npm run check` type-checks the plugin; `pi-roam plugin check .` checks its manifest. See [validation history and limits](VALIDATION.md) for prior isolated-Pi checks and coverage gaps.

@@ -24,5 +24,4 @@ Each note records its status: implemented, research, or not planned.
 - [Git and worktree management](docs/git-and-worktrees.md)
 - [Sandboxing](docs/sandboxing-plugin.md)
 - [Scheduled automation](docs/scheduled-automation.md)
-- [Session CLI](docs/session-cli.md)
 - [Subagent profiles](docs/subagent-profiles.md)
