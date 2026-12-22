@@ -1,9 +1,10 @@
 import { isAbsolute } from "node:path";
-import { checkValue, contribute, defineFacet, obj, opt, PI_WORKSPACE, SessionId, type PiRoamPrincipal, RolePlaces, str, TypedPath, Workspace, WorkspaceId, withTicks, type Static } from "@earendil-works/pi-roam/v1";
+import { checkValue, contribute, defineFacet, idOf, obj, opt, PI_WORKSPACE, SessionId, ThingsList, type PiRoamPrincipal, RolePlaces, str, TypedPath, Workspace, WorkspaceId, withTicks, type Static } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ThisDevice, type MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Machines, ThisDevice, type MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { Http, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { roamControl } from "./plugin.ts";
 
 const Create = obj({ project: opt(WorkspaceId), name: str({ min: 1, max: 200 }), path: opt(TypedPath) });
@@ -31,8 +32,41 @@ export default defineFacet((host) => {
             }
             const places = await personCtx.get(RolePlaces, { under: project === null ? PI_WORKSPACE : project as Static<typeof WorkspaceId>, kind, containers: false, makes: "", activity: true });
             const watch = await places.list.watch(personCtx);
-            try { return { kind: "json", value: watch.value.rows.map(({ workspace, name, path, activity }) => ({ workspace, name, path, activity: activity ?? null })) } as const; }
-            finally { await watch.stop(); }
+            const rows = watch.value.rows;
+            await watch.stop();
+            const device = (await personCtx.get(OneThing, { kind: ThisDevice.name })).thing.value;
+            const value = [];
+            for (const { workspace, name, path: workspacePath, activity } of rows) {
+              let location;
+              if (kind === Project.name) {
+                const choice = (await nearestDefaults(workspace, personCtx)).location;
+                location = choice?.kind === "folder" ? choice.location : null;
+              } else {
+                const agents = await personCtx.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
+                const listed = await agents.list.watch(personCtx);
+                const row = listed.value.rows.findLast((row) => row.from === null && !row.hidden);
+                await listed.stop();
+                const id = row && idOf(AgentKind, row);
+                const agent = id ? await personCtx.get(AgentKind.contract, { workspace, thing: id }) : null;
+                const settings = await agent?.settings.watch(personCtx);
+                const setting = settings?.value.rows.find((entry) => entry.conversation === agent?.main.value);
+                await settings?.stop();
+                location = setting?.location === undefined ? agent?.location.value : setting.location;
+              }
+              let folder = null;
+              if (location) {
+                let machine = null;
+                if (location.machine !== device) {
+                  const machines = await personCtx.get(Machines, { workspace });
+                  const listed = await machines.machines.watch(personCtx);
+                  machine = listed.value.rows.find((row) => row.machine === location.machine)?.name ?? location.machine;
+                  await listed.stop();
+                }
+                folder = { path: location.folder, machine };
+              }
+              value.push({ workspace, name, workspacePath, folder, activity: activity ?? null });
+            }
+            return { kind: "json", value } as const;
           }, root, { principal });
         }, ctx);
       } },

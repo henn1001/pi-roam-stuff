@@ -32,7 +32,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(401, {})
         path = urlsplit(self.path).path
         if path in ("/x/henn1001.roam-control/projects", "/x/henn1001.roam-control/sessions"):
-            return self.reply(200, [{"workspace": "project-123", "name": "A [bold]project", "path": [{"name": "Root"}]}])
+            return self.reply(200, [{"workspace": "01a299bd-3265-736b-b83e-1a78a53c0123" if path.endswith("sessions") else "project-123", "name": "A [bold]project" if path.endswith("projects") else "Long session name " * 20, "workspacePath": [{"name": "Root"}], "folder": {"path": "/long-prefix" * 12 + "/repo", "machine": "worker"} if path.endswith("projects") else None}])
         if path.endswith("/answers"):
             return self.reply(200, {"state": "idle", "answers": [{"text": "Hello [red]world", "at": 0, "author": None}]})
         self.reply(404, {})
@@ -103,13 +103,29 @@ class CLITest(unittest.TestCase):
     def test_terminal_output(self):
         self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
         def terminal(*args):
-            command = shlex.join([str(CLI), *args])
+            command = "COLUMNS=80 " + shlex.join([str(CLI), *args])
             result = subprocess.run(["script", "-q", "-e", "-c", command, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout
-        self.assertIn("A [bold]project", terminal("projects"))
+        projects = terminal("projects")
+        self.assertIn("A [bold]project", projects)
+        self.assertIn("Workspace", projects)
+        self.assertIn("Folder", projects)
+        self.assertRegex(projects, r"worker: …[^│]*?/repo")
+        sessions = terminal("sessions")
+        self.assertIn("Workspace", sessions)
+        self.assertIn("Folder", sessions)
+        self.assertIn("01a299bd-3265-736b-b83e-1a78a53c0123", sessions)
+        self.assertIn("—", sessions)
+        self.assertEqual(sum(line.startswith("│") for line in sessions.splitlines()), 1)
+        self.assertIn("…", sessions)
         self.assertIn("Hello [red]world", terminal("answers", "session-123"))
-        self.assertEqual(json.loads(terminal("--json", "projects"))[0]["workspace"], "project-123")
+        expected = json.loads(terminal("--json", "sessions", "--project", "project-123"))
+        self.assertEqual(json.loads(terminal("sessions", "--json", "--project", "project-123")), expected)
+        self.assertEqual(json.loads(terminal("sessions", "--project", "project-123", "--json")), expected)
+        row = json.loads(terminal("--json", "projects"))[0]
+        self.assertEqual(row["workspacePath"], [{"name": "Root"}])
+        self.assertEqual(row["folder"], {"path": "/long-prefix" * 12 + "/repo", "machine": "worker"})
 
     def test_rejects_non_loopback_http(self):
         result = self.run_cli("login", input="http://example.org/_pi-roam/sign-in/link/#test\n", success=False)

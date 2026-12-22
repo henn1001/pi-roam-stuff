@@ -28,7 +28,7 @@ The credential grants **owner access**. Every route verifies that the authentica
 
 ## CLI behavior
 
-Session and project commands print formatted output in a terminal and JSON when piped; `--json` forces JSON in a terminal. `sessions --project` includes sessions under the project and its descendants. Creation inherits defaults from the project or Pi root. `--path` overrides the location with an absolute folder on This device, even if defaults name another machine; Pi checks the folder.
+Session and project commands print formatted output in a terminal and JSON when piped; `--json` forces JSON in a terminal. Terminal tables separate the workspace breadcrumb from the working folder, shortening long folder paths from the left. JSON keeps the full folder path. `sessions --project` includes sessions under the project and its descendants. Creation inherits defaults from the project or Pi root. `--path` overrides the location with an absolute folder on This device, even if defaults name another machine; Pi checks the folder.
 
 Create is not idempotent: a timeout does not establish whether a session was created, so check the session list before trying again. `send` prints its request ID to stderr before sending; reuse it with `--request-id` for the same input after a timeout. Pi deduplicates within a conversation, not across conversations: the API targets the current main conversation and does not pin it, so a retry after the main conversation changes can send twice. Acceptance does not mean the agent has finished. `answers` searches 1–100 recent transcript entries for final answers; it is neither a complete transcript nor a request-specific wait. `stop` affects whichever run is active when it lands.
 
@@ -45,7 +45,7 @@ Routes are relative to `/x/henn1001.roam-control` on the Pi origin. Send the own
 | `GET /sessions/SESSION_ID/answers?entries=50` | `entries` defaults to 50, range 1–100. | `state` (`idle` or `working`) and `answers` with text, time and author. |
 | `POST /sessions/SESSION_ID/stop` | — | `{"stopped":true}` if a run was stopped; otherwise false. |
 
-List rows contain `workspace`, `name`, `path` and `activity`. The sign-in flow posts the link fragment as `{"token":"..."}` to the link's `/_pi-roam/sign-in/link/` path and stores the returned token; logout posts to `/_pi-roam/sign-out`. Never send the link or token to another origin.
+List rows contain `workspace`, `name`, `workspacePath` (the workspace breadcrumb), `folder`, and `activity`. `folder` is `{path, machine}` or `null` when no folder is set. Its path is absolute; `machine` is `null` for This device and a machine label otherwise. The sign-in flow posts the link fragment as `{"token":"..."}` to the link's `/_pi-roam/sign-in/link/` path and stores the returned token; logout posts to `/_pi-roam/sign-out`. Never send the link or token to another origin.
 
 ## Development
 

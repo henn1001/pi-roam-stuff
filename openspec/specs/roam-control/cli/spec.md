@@ -33,3 +33,14 @@ The CLI SHALL print a generated or user-supplied request ID to stderr before sen
 #### Scenario: Timeout on send
 - **WHEN** a send times out
 - **THEN** the user can reuse the printed ID for the same input, subject to conversation-scoped deduplication.
+
+### Requirement: Working folders in terminal lists
+The project and session tables SHALL label the workspace breadcrumb `Workspace` and the working folder `Folder`. The folder display SHALL identify the machine for a remote folder.
+
+#### Scenario: Long folder path
+- **WHEN** a folder path does not fit in the terminal column
+- **THEN** the CLI shortens it from the left with a leading ellipsis, retaining the path suffix and any remote machine label.
+
+#### Scenario: No working folder
+- **WHEN** a project or session has no folder location
+- **THEN** the CLI displays `—` in the Folder column.
