@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "dependencies": { "@earendil-works/pi-ai": "^1.10.0" },
   "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0" },
   "devDependencies": { "@earendil-works/pi-roam": "^1.10.0", "typescript": "^5.8.0", "@types/node": "^22.0.0" },
   "scripts": { "check": "tsc --noEmit" }

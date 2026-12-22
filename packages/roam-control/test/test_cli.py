@@ -32,7 +32,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(401, {})
         path = urlsplit(self.path).path
         if path in ("/x/henn1001.roam-control/projects", "/x/henn1001.roam-control/sessions"):
-            return self.reply(200, [{"workspace": "01a299bd-3265-736b-b83e-1a78a53c0123" if path.endswith("sessions") else "project-123", "name": "A [bold]project" if path.endswith("projects") else "Long session name " * 20, "workspacePath": [{"name": "Root"}], "folder": {"path": "/long-prefix" * 12 + "/repo", "machine": "worker"} if path.endswith("projects") else None}])
+            return self.reply(200, [{"workspace": "01a299bd-3265-736b-b83e-1a78a53c0123" if path.endswith("sessions") else "project-123", "name": "A [bold]project" if path.endswith("projects") else "Long session name " * 20, "workspacePath": [{"name": "Root"}], "folder": {"path": "/long-prefix" * 12 + "/repo", "machine": "worker"} if path.endswith("projects") else None, "model": self.server.model}])
         if path.endswith("/answers"):
             return self.reply(200, {"state": "idle", "answers": [{"text": "Hello [red]world", "at": 0, "author": None}]})
         self.reply(404, {})
@@ -50,7 +50,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/x/henn1001.roam-control/sessions":
             return self.reply(200, {"workspace": "session-123"})
         if self.path.endswith("/send"):
-            return self.reply(200, {"sent": True})
+            return self.reply(400 if body.get("model") == "invalid" else 200, {"sent": True})
         if self.path.endswith("/stop"):
             return self.reply(200, {"stopped": False})
         self.reply(404, {})
@@ -60,6 +60,7 @@ class CLITest(unittest.TestCase):
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.requests = []
+        self.server.model = None
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()
         self.config = tempfile.TemporaryDirectory()
@@ -99,11 +100,40 @@ class CLITest(unittest.TestCase):
         self.run_cli("logout")
         self.assertFalse(self.auth.exists())
 
+    def test_list_models(self):
+        self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
+        for model in (None, {"provider": "provider-id", "providerName": "Acme", "providerType": "acme", "model": "model-x", "thinking": "low"}, {"provider": "provider-id", "providerName": "Acme", "providerType": None, "model": "model-x", "thinking": "low"}):
+            self.server.model = model
+            for command in ("projects", "sessions"):
+                with self.subTest(model=model, command=command):
+                    self.assertEqual(json.loads(self.run_cli(command).stdout)[0]["model"], model)
+                    if shutil.which("script"):
+                        cmd = "COLUMNS=200 " + shlex.join([str(CLI), command])
+                        result = subprocess.run(["script", "-q", "-e", "-c", cmd, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        for value in (((model["providerType"] or "—"), "model-x", "low") if model else ("—",)):
+                            self.assertIn(value, result.stdout)
+
+    def test_send_model(self):
+        self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
+        for model in ("gpt-6-luna", "github-copilot/gpt-6-luna", "github-copilot/gpt-6-luna:low", "gpt-6-luna:low"):
+            with self.subTest(model=model):
+                result = self.run_cli("send", "session-123", "hello", "--model", model, "--request-id", "fixed")
+                self.assertIn("fixed", result.stderr)
+                self.assertEqual(self.server.requests[-1][2], {"text": "hello", "requestId": "fixed", "whenBusy": "followUp", "model": model})
+        result = self.run_cli("send", "session-123", "hello", "--model", "invalid", success=False)
+        self.assertIn("HTTP 400", result.stderr)
+        request_id = self.server.requests[-1][2]["requestId"]
+        self.assertIn(request_id, result.stderr)
+        self.run_cli("send", "session-123", "hello")
+        self.assertNotIn("model", self.server.requests[-1][2])
+        self.run_cli("send", "session-123", "hello", "--thinking", "low", success=False)
+
     @unittest.skipUnless(shutil.which("script"), "script command required for TTY tests")
     def test_terminal_output(self):
         self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
         def terminal(*args):
-            command = "COLUMNS=80 " + shlex.join([str(CLI), *args])
+            command = "COLUMNS=120 " + shlex.join([str(CLI), *args])
             result = subprocess.run(["script", "-q", "-e", "-c", command, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout

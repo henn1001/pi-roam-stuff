@@ -188,12 +188,19 @@ def list_places(ctx, kind, json_output, project=None):
     table.add_column("ID", style="dim", no_wrap=True)
     table.add_column("Workspace", min_width=len("Workspace"))
     table.add_column("Folder", min_width=len("Folder"))
+    table.add_column("Provider", overflow="ellipsis")
+    table.add_column("Model", overflow="ellipsis")
+    table.add_column("Thinking", overflow="ellipsis")
     for row in rows:
         folder = row["folder"]
+        model = row["model"]
         table.add_row(
             Text(row["name"], no_wrap=True), Text(row["workspace"]),
             Text(" / ".join(p["name"] for p in row["workspacePath"]), no_wrap=True, overflow="ellipsis"),
             FolderCell(folder["path"], folder["machine"]) if folder else Text("—"),
+            Text(model["providerType"] or "—" if model else "—", no_wrap=True),
+            Text(model["model"] if model else "—", no_wrap=True),
+            Text(model["thinking"] if model and model["thinking"] is not None else "—", no_wrap=True),
         )
     console.print(table)
 
@@ -238,13 +245,17 @@ def send(
     text: Annotated[str, typer.Argument(help="Message to send.")],
     when_busy: Annotated[WhenBusy, typer.Option(help="Steer the current run or queue a follow-up.")] = WhenBusy.follow_up,
     request_id: Annotated[str | None, typer.Option(help="Reuse this ID when retrying the same input.")] = None,
+    model: Annotated[str | None, typer.Option(help="Model ID, optionally provider-qualified and suffixed with :thinking.")] = None,
     json_output: JsonOutput = False,
 ):
     """Send a message or steer a running session."""
     request_id = request_id or str(uuid.uuid4())
     errors.print(Text.assemble(("Request ID: ", "dim"), request_id))
     path = API + "/sessions/" + urllib.parse.quote(session, safe="") + "/send"
-    result = call(path, "POST", {"text": text, "requestId": request_id, "whenBusy": when_busy.value})
+    body = {"text": text, "requestId": request_id, "whenBusy": when_busy.value}
+    if model is not None:
+        body["model"] = model
+    result = call(path, "POST", body)
     if as_json(ctx, json_output):
         print_json(result)
     else:
