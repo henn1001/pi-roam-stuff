@@ -1,0 +1,121 @@
+"""CLI integration tests against a local HTTP stand-in; run with python -m unittest discover -s test."""
+
+import http.server
+import json
+import os
+import pathlib
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from urllib.parse import urlsplit
+
+CLI = pathlib.Path(__file__).resolve().parents[1] / "pirocli.py"
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, value):
+        data = b"" if value is None else json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.server.requests.append((self.command, self.path, None))
+        if self.headers.get("Authorization") != "Bearer test-signin":
+            return self.reply(401, {})
+        path = urlsplit(self.path).path
+        if path in ("/x/henn1001.roam-control/projects", "/x/henn1001.roam-control/sessions"):
+            return self.reply(200, [{"workspace": "project-123", "name": "A [bold]project", "path": [{"name": "Root"}]}])
+        if path.endswith("/answers"):
+            return self.reply(200, {"state": "idle", "answers": [{"text": "Hello [red]world", "at": 0, "author": None}]})
+        self.reply(404, {})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = json.loads(body) if body else None
+        self.server.requests.append((self.command, self.path, body))
+        if self.path == "/_pi-roam/sign-in/link/":
+            return self.reply(200, {"token": "test-signin"})
+        if self.headers.get("Authorization") != "Bearer test-signin":
+            return self.reply(401, {})
+        if self.path == "/_pi-roam/sign-out":
+            return self.reply(204, None)
+        if self.path == "/x/henn1001.roam-control/sessions":
+            return self.reply(200, {"workspace": "session-123"})
+        if self.path.endswith("/send"):
+            return self.reply(200, {"sent": True})
+        if self.path.endswith("/stop"):
+            return self.reply(200, {"stopped": False})
+        self.reply(404, {})
+
+
+class CLITest(unittest.TestCase):
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.requests = []
+        self.thread = threading.Thread(target=self.server.serve_forever)
+        self.thread.start()
+        self.config = tempfile.TemporaryDirectory()
+        self.env = {**os.environ, "XDG_CONFIG_HOME": self.config.name}
+        self.origin = f"http://127.0.0.1:{self.server.server_port}"
+        self.auth = pathlib.Path(self.config.name) / "pi/pirocli-auth.json"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+        self.config.cleanup()
+
+    def run_cli(self, *args, input=None, success=True):
+        result = subprocess.run([str(CLI), *args], input=input, text=True, capture_output=True, env=self.env, timeout=60)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        return result
+
+    def test_commands_and_credentials(self):
+        self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
+        self.assertEqual(self.server.requests[-1][2], {"token": "test-link"})
+        self.assertEqual(self.auth.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.run_cli("projects").stdout)[0]["workspace"], "project-123")
+        self.run_cli("sessions", "--project", "project-123")
+        self.assertEqual(self.server.requests[-1][1], "/x/henn1001.roam-control/sessions?project=project-123")
+        self.assertEqual(json.loads(self.run_cli("create", "--name", "Global").stdout), {"workspace": "session-123"})
+        self.assertEqual(self.server.requests[-1][2], {"name": "Global"})
+        self.run_cli("create", "--name", "Test", "--project", "project-123", "--path", "/tmp")
+        self.assertEqual(self.server.requests[-1][2], {"name": "Test", "project": "project-123", "path": "/tmp"})
+        sent = self.run_cli("send", "session-123", "hello", "--when-busy", "steer", "--request-id", "fixed")
+        self.assertEqual(json.loads(sent.stdout), {"sent": True})
+        self.assertIn("fixed", sent.stderr)
+        self.assertEqual(self.server.requests[-1][2], {"text": "hello", "requestId": "fixed", "whenBusy": "steer"})
+        self.assertFalse(json.loads(self.run_cli("stop", "session-123").stdout)["stopped"])
+        self.assertEqual(json.loads(self.run_cli("answers", "session-123", "--entries", "10").stdout)["answers"][0]["text"], "Hello [red]world")
+        self.run_cli("answers", "session-123", "--entries", "101", success=False)
+        self.run_cli("logout")
+        self.assertFalse(self.auth.exists())
+
+    @unittest.skipUnless(shutil.which("script"), "script command required for TTY tests")
+    def test_terminal_output(self):
+        self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")
+        def terminal(*args):
+            command = shlex.join([str(CLI), *args])
+            result = subprocess.run(["script", "-q", "-e", "-c", command, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+        self.assertIn("A [bold]project", terminal("projects"))
+        self.assertIn("Hello [red]world", terminal("answers", "session-123"))
+        self.assertEqual(json.loads(terminal("--json", "projects"))[0]["workspace"], "project-123")
+
+    def test_rejects_non_loopback_http(self):
+        result = self.run_cli("login", input="http://example.org/_pi-roam/sign-in/link/#test\n", success=False)
+        self.assertIn("HTTPS required", result.stderr)
+        self.assertFalse(self.auth.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,7 @@
+{
+  "name": "pi-roam-stuff",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "chord": { "plugins": ["packages/*"] }
+}

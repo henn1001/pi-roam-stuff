@@ -1,0 +1,7 @@
+{
+  "name": "henn1001.roam-control",
+  "version": "0.1.0",
+  "title": "Roam Control",
+  "description": "Owner-authenticated HTTP access to sessions.",
+  "requires": ["pi.sessions", "pi.coding", "pi.sign-in"]
+}
