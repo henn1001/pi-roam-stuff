@@ -107,12 +107,18 @@ class CLITest(unittest.TestCase):
             for command in ("projects", "sessions"):
                 with self.subTest(model=model, command=command):
                     self.assertEqual(json.loads(self.run_cli(command).stdout)[0]["model"], model)
+                    self.assertEqual(json.loads(self.run_cli(command, "--provider", "--model", "--thinking").stdout)[0]["model"], model)
                     if shutil.which("script"):
-                        cmd = "COLUMNS=200 " + shlex.join([str(CLI), command])
-                        result = subprocess.run(["script", "-q", "-e", "-c", cmd, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        for value in (((model["providerType"] or "—"), "model-x", "low") if model else ("—",)):
-                            self.assertIn(value, result.stdout)
+                        for flags in ((), ("--provider",), ("--model",), ("--thinking",), ("--provider", "--model", "--thinking")):
+                            cmd = "COLUMNS=200 " + shlex.join([str(CLI), command, *flags])
+                            result = subprocess.run(["script", "-q", "-e", "-c", cmd, "/dev/null"], text=True, capture_output=True, env=self.env, timeout=60)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            for flag, heading, value in (("--provider", "Provider", model and model["providerType"]), ("--model", "Model", model and model["model"]), ("--thinking", "Thinking", model and model["thinking"])):
+                                if flag in flags:
+                                    self.assertIn(heading, result.stdout)
+                                    self.assertIn(value or "—", result.stdout)
+                                else:
+                                    self.assertNotIn(heading, result.stdout)
 
     def test_send_model(self):
         self.run_cli("login", input=self.origin + "/_pi-roam/sign-in/link/#test-link\n")

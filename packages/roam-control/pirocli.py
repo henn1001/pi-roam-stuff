@@ -174,7 +174,7 @@ class FolderCell:
         yield Text(self.prefix + path, no_wrap=True, overflow="ellipsis")
 
 
-def list_places(ctx, kind, json_output, project=None):
+def list_places(ctx, kind, json_output, project=None, provider=False, model=False, thinking=False):
     query = "" if project is None else "?" + urllib.parse.urlencode({"project": project})
     rows = call(API + "/" + kind + query)
     if as_json(ctx, json_output):
@@ -188,33 +188,34 @@ def list_places(ctx, kind, json_output, project=None):
     table.add_column("ID", style="dim", no_wrap=True)
     table.add_column("Workspace", min_width=len("Workspace"))
     table.add_column("Folder", min_width=len("Folder"))
-    table.add_column("Provider", overflow="ellipsis")
-    table.add_column("Model", overflow="ellipsis")
-    table.add_column("Thinking", overflow="ellipsis")
+    for enabled, label in ((provider, "Provider"), (model, "Model"), (thinking, "Thinking")):
+        if enabled:
+            table.add_column(label, overflow="ellipsis")
     for row in rows:
         folder = row["folder"]
-        model = row["model"]
-        table.add_row(
+        selection = row["model"]
+        cells = [
             Text(row["name"], no_wrap=True), Text(row["workspace"]),
             Text(" / ".join(p["name"] for p in row["workspacePath"]), no_wrap=True, overflow="ellipsis"),
             FolderCell(folder["path"], folder["machine"]) if folder else Text("—"),
-            Text(model["providerType"] or "—" if model else "—", no_wrap=True),
-            Text(model["model"] if model else "—", no_wrap=True),
-            Text(model["thinking"] if model and model["thinking"] is not None else "—", no_wrap=True),
-        )
+        ]
+        for enabled, key in ((provider, "providerType"), (model, "model"), (thinking, "thinking")):
+            if enabled:
+                cells.append(Text((selection[key] or "—") if selection else "—", no_wrap=True))
+        table.add_row(*cells)
     console.print(table)
 
 
 @app.command()
-def projects(ctx: typer.Context, json_output: JsonOutput = False):
+def projects(ctx: typer.Context, provider: Annotated[bool, typer.Option(help="Show the provider column.")] = False, model: Annotated[bool, typer.Option(help="Show the model column.")] = False, thinking: Annotated[bool, typer.Option(help="Show the thinking column.")] = False, json_output: JsonOutput = False):
     """List projects and their IDs."""
-    list_places(ctx, "projects", json_output)
+    list_places(ctx, "projects", json_output, provider=provider, model=model, thinking=thinking)
 
 
 @app.command()
-def sessions(ctx: typer.Context, project: Annotated[str | None, typer.Option(help="Only sessions under this project ID.")] = None, json_output: JsonOutput = False):
+def sessions(ctx: typer.Context, project: Annotated[str | None, typer.Option(help="Only sessions under this project ID.")] = None, provider: Annotated[bool, typer.Option(help="Show the provider column.")] = False, model: Annotated[bool, typer.Option(help="Show the model column.")] = False, thinking: Annotated[bool, typer.Option(help="Show the thinking column.")] = False, json_output: JsonOutput = False):
     """List sessions and their IDs."""
-    list_places(ctx, "sessions", json_output, project)
+    list_places(ctx, "sessions", json_output, project, provider, model, thinking)
 
 
 @app.command()
