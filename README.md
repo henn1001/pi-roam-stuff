@@ -19,7 +19,6 @@ Pi updates the source as a unit; its plugins can be switched on or off individua
 
 Each note records its status: implemented, research, or not planned.
 
-- [App launcher](docs/app-launcher.md)
 - [Ask user](docs/ask-user.md)
 - [Browser plugin](docs/browser-plugin.md)
 - [Git and worktree management](docs/git-and-worktrees.md)
