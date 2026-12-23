@@ -5,6 +5,7 @@ Plugins and project notes for Pi Roam.
 ## Plugins
 
 - [App launcher](packages/app-launcher/README.md) — open a session's folder in an application on the Pi host.
+- [Quote reply](packages/quote-reply/README.md) — append selected answer passages to a conversation draft.
 - [Roam Control](packages/roam-control/README.md) — manage sessions through an owner-authenticated HTTP API and CLI.
 
 Install this repository as one Pi plugin source:
