@@ -3,7 +3,7 @@ import { invalid } from "@earendil-works/pi-roam/v1";
 const DAY = 86_400_000;
 
 /** A parsed five-field cron expression and the explicit IANA zone used for its wall clock. */
-export type CalendarCron = {
+type CalendarCron = {
 	readonly minutes: readonly number[];
 	readonly hours: readonly number[];
 	readonly dates: ReadonlySet<number>;

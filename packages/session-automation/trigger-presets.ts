@@ -15,7 +15,7 @@ export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Fr
 export type TriggerOption = (typeof TRIGGER_OPTIONS)[number][0];
 
 /** The editor's controls. Only the existing WorkflowTrigger union is saved. */
-export type TriggerFields = {
+type TriggerFields = {
 	kind: TriggerOption;
 	minutes: string;
 	time: string;

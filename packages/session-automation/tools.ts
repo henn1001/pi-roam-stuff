@@ -18,8 +18,8 @@ export const AUTOMATION_DESCRIPTION =
  * goes. Under code mode's 400 characters.
  */
 export const AUTOMATION_INSTRUCTIONS =
-	"A run sends the prompt to this session's main conversation; your final answer to it is the report (in a Discord " +
-	"channel's session, posted there). Write the prompt as a task for a later you. For a reminder or follow-up (\"in 2 " +
+	"A run sends the prompt to this session's main conversation; your final answer to it is the report. " +
+	'Write the prompt as a task for a later you. For a reminder or follow-up ("in 2 ' +
 	'hours", "tomorrow at 9") give `first` alone, no `every`: it runs once. Ids come from schedule\'s or list\'s answers.';
 
 const Every = described(

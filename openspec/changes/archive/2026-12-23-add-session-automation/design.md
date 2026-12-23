@@ -2,7 +2,7 @@
 
 ## Context
 
-The reference plugin stores one-off and interval schedules, arms one server timer from due rows, and uses `SessionControl.send` for prompt delivery. Its owner rail shows status and opens the schedule sheet. A successful send means admission, not completion. The Discord reference reads live state, inbox and compactions for status; its manual compaction calls a model and is not a reset mechanism.
+The reference plugin stores one-off and interval schedules, arms one server timer from due rows, and uses `SessionControl.send` for prompt delivery. Its owner rail shows status and opens the schedule sheet. A successful send means admission, not completion.
 
 An executable probe on Pi Roam and Durable 1.10.0 confirmed live-state checks across two real Durable conversations and persistence of terminal generation-task timestamps across a graceful restart. It did not establish exact prompt completion or full-session idle detection across registered subagents and crashes. The reference and repo development dependency target 1.11; qualify the adapted fork on the installed 1.10.0 runtime. A build against the repo dependency does not establish runtime compatibility.
 

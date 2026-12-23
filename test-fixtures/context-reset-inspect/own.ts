@@ -16,7 +16,6 @@ export const Inspect = plugin("henn1001.context-reset-test-inspect").remote("ins
 		requests: method(undefined, unknown()),
 		effective: method(undefined, unknown()),
 		keepAndAbort: method(undefined, nul()),
-		compactSmall: method(undefined, nul()),
 	},
 	ticks: {
 		configure: {
@@ -31,7 +30,6 @@ export const Inspect = plugin("henn1001.context-reset-test-inspect").remote("ins
 				"requests",
 				"effective",
 				"keepAndAbort",
-				"compactSmall",
 			],
 		},
 	},

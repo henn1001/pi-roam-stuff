@@ -66,14 +66,6 @@ export default defineFacet((host, self) => {
 					return null;
 				},
 				requests: () => requests,
-				compactSmall: async (ctx) => {
-					const open = (await until(harness, (value) => value !== undefined, ctx))!;
-					await (await open.durable.root(ctx)).configure(
-						{ compaction: { enabled: false, keepRecentTokens: 1 } },
-						ctx,
-					);
-					return null;
-				},
 				receipts: async ({ ids }, ctx) => {
 					const open = (await until(harness, (value) => value !== undefined, ctx))!;
 					return Promise.all(

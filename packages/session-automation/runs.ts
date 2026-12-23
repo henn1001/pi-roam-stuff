@@ -76,7 +76,7 @@ export function taskText(row: ScheduleRow): string {
 	return (
 		`Scheduled task "${row.name}" (schedule ${row.schedule}, ${kind}, previous run ${previous}). Do the task ` +
 		"below now; your final answer is this run's report. If there is nothing worth reporting, answer with exactly " +
-		"NO_REPLY (in a Discord channel's session nothing is posted).\n\n" +
+		"NO_REPLY.\n\n" +
 		row.prompt
 	);
 }
