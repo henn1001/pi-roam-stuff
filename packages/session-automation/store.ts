@@ -17,13 +17,18 @@ import {
 	epochNow,
 	epochOf,
 	eq,
+	evolveTable,
 	type FacetHost,
 	gt,
 	int,
 	invalid,
+	json,
 	lte,
+	opt,
+	or,
 	type PiRoamPrincipal,
 	query,
+	reportError,
 	SessionId,
 	str,
 	type Tx,
@@ -35,12 +40,15 @@ import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "
 import { automationPlugin } from "./plugin.ts";
 import { type RunKind, runSchedule } from "./runs.ts";
 import { afterRun, isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
+import { Occurrence, type SavedWorkflow, WorkflowDefinition, WorkflowOutcome } from "./workflow.ts";
+import { runWorkflow } from "./workflow-runner.ts";
+import { firstWorkflowSlot, followingWorkflowSlot, idleRemaining } from "./workflow-time.ts";
 
 /** A schedule's id as a column: a column takes no bounds (the schema's are the arguments'). */
 const ScheduleColumn = str<ScheduleId>();
 
 /** One row per schedule (see `ScheduleRow`). */
-const Schedules = automationPlugin.table("schedules", {
+const ScheduleV1 = automationPlugin.table("schedules", {
 	version: 1,
 	columns: {
 		schedule: ScheduleColumn,
@@ -58,6 +66,30 @@ const Schedules = automationPlugin.table("schedules", {
 	key: ["schedule"],
 	indexes: { by_due: ["paused", "nextAt"], by_next: ["nextAt"], by_session: ["session", "madeAt"] },
 });
+
+/** Configured workflows share the reference schedule index; tool schedules have no definition. */
+const Schedules = evolveTable(ScheduleV1, (table) =>
+	table
+		.add("workflow", opt(json(WorkflowDefinition, { version: 1 })))
+		.add("occurrence", opt(json(Occurrence, { version: 1 })))
+		.add("outcome", opt(json(WorkflowOutcome, { version: 1 })))
+		.add("idleSince", opt(EpochMsSchema))
+		.add("inFlight", bool({ default: false }))
+		.index("by_flight", ["inFlight", "nextAt"]),
+);
+
+const asWorkflow = (row: ScheduleRow & { readonly workflow?: WorkflowDefinition }): SavedWorkflow => {
+	if (row.workflow === undefined) throw noSchedule(row.schedule);
+	return {
+		schedule: row.schedule,
+		definition: row.workflow,
+		enabled: !row.paused,
+		nextAt: row.nextAt,
+		inFlight: row.inFlight ?? false,
+		outcome: row.outcome,
+		message: row.lastError,
+	};
+};
 
 /** How many of the earliest due schedules the timer looks at: one more than may be running at once is never needed. */
 const DUE_WINDOW = 50;
@@ -83,6 +115,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			.where((row) => and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN))))
 			.orderBy((row) => row.nextAt, "asc");
 		const due = self.query(schedules, dueQuery, DUE_WINDOW);
+		const recovering = self.query(
+			schedules,
+			query(Schedules)
+				.where((row) => eq(row.inFlight, true))
+				.orderBy((row) => row.nextAt, "asc"),
+			DUE_WINDOW,
+		);
 		// Index `by_next`: every schedule, the next to run first; one more than shown says there are more.
 		const all = self.query(
 			schedules,
@@ -108,9 +147,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const slot = timer.value;
 			clearTimeout(slot.handle);
 			slot.handle = undefined;
-			const next = rows.find((row) => !running.has(row.schedule));
+			const interrupted = recovering.value.find((row) => !running.has(row.schedule));
+			const next = interrupted ?? rows.find((row) => !running.has(row.schedule));
 			if (next === undefined) return;
-			const delay = Math.min(Math.max(next.nextAt - Date.now(), 0), TIMER_MAX_MS);
+			const delay = interrupted ? 0 : Math.min(Math.max(next.nextAt - Date.now(), 0), TIMER_MAX_MS);
 			slot.handle = setTimeout(() => void wake(), delay);
 		};
 
@@ -124,7 +164,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.page(
 						schedules,
 						query(Schedules).where((row) =>
-							and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN)), lte(row.nextAt, now)),
+							or(
+								eq(row.inFlight, true),
+								and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN)), lte(row.nextAt, now)),
+							),
 						),
 						DUE_PAGE,
 					),
@@ -135,14 +178,131 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 
 		/** Runs `row` once (`kind`), unless it runs now; the timer is armed again when it ends. */
-		const start = (row: ScheduleRow, kind: RunKind, ctx: Ctx<PiRoamPrincipal>) => {
+		const start = (
+			row: ScheduleRow & { workflow?: WorkflowDefinition; occurrence?: Occurrence },
+			kind: RunKind,
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
 			if (running.has(row.schedule)) return;
 			running.add(row.schedule);
-			void runSchedule(row, kind, { runtime: runtime.value, ran }, ctx).finally(() => {
-				running.delete(row.schedule);
-				// An attempt that ended (a reload) closed its timer: its successor arms its own.
-				if (ctx.abortSignal?.aborted !== true) arm(due.value);
-			});
+			let claimedId: string | undefined;
+			const attempt =
+				row.workflow === undefined
+					? runSchedule(row, kind, { runtime: runtime.value, ran }, ctx)
+					: runWorkflow(
+							row.session,
+							runtime.value,
+							{
+								ready: async (evidence) => {
+									if (row.workflow?.trigger.kind !== "idle" || row.occurrence !== undefined) return true;
+									const { busy, idleFor } = await evidence();
+									return self.tx(async (tx) => {
+										const current = await tx.get(schedules, { schedule: row.schedule });
+										if (
+											current?.workflow?.trigger.kind !== "idle" ||
+											current.paused ||
+											current.nextAt !== row.nextAt
+										)
+											return false;
+										const now = Date.now();
+										const needed = idleRemaining(
+											current.workflow.trigger.minutes * 60_000,
+											idleFor,
+											now - Math.max(current.lastAt, current.idleSince ?? current.madeAt),
+										);
+										if (!busy && needed <= 0) return true;
+										tx.update(
+											schedules,
+											{ schedule: row.schedule },
+											{ nextAt: epochOf(now + (busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000))) },
+										);
+										return false;
+									}, ctx);
+								},
+								claim: (conversation) =>
+									self.tx(async (tx) => {
+										const current = await tx.get(schedules, { schedule: row.schedule });
+										if (current?.workflow === undefined || current.nextAt !== row.nextAt) return undefined;
+										if (current.occurrence !== undefined) {
+											claimedId = current.occurrence.id;
+											return current.occurrence;
+										}
+										if (current.paused) return undefined;
+										const occurrence: Occurrence = {
+											id: uuidv7(),
+											name: current.name,
+											conversation,
+											slot: current.nextAt,
+											actions: current.workflow.actions,
+											index: 0,
+											state: "claimed",
+										};
+										claimedId = occurrence.id;
+										tx.update(schedules, { schedule: row.schedule }, { occurrence, inFlight: true });
+										return occurrence;
+									}, ctx),
+								write: (prior, occurrence) =>
+									self.tx(async (tx) => {
+										const current = (await tx.get(schedules, { schedule: row.schedule }))?.occurrence;
+										if (
+											current?.id !== prior.id ||
+											current.index !== prior.index ||
+											current.state !== prior.state
+										)
+											return false;
+										tx.update(schedules, { schedule: row.schedule }, { occurrence });
+										return true;
+									}, ctx),
+								settle: (outcome, lastError, remove) =>
+									self.tx(async (tx) => {
+										const current = await tx.get(schedules, { schedule: row.schedule });
+										if (
+											current?.workflow === undefined ||
+											(claimedId === undefined
+												? current.nextAt !== row.nextAt
+												: current.occurrence?.id !== claimedId)
+										)
+											return;
+										if (remove) {
+											tx.delete(schedules, { schedule: row.schedule });
+											return;
+										}
+										const lastAt = epochNow();
+										const slot = current.occurrence?.slot ?? row.nextAt;
+										const nextAt =
+											current.nextAt === slot
+												? epochOf(
+														current.workflow.trigger.kind === "idle"
+															? lastAt + (outcome === "skip" ? 15_000 : 0)
+															: followingWorkflowSlot(current.workflow.trigger, slot, lastAt),
+													)
+												: current.nextAt;
+										tx.update(
+											schedules,
+											{ schedule: row.schedule },
+											{
+												occurrence: undefined,
+												inFlight: false,
+												outcome,
+												lastAt,
+												lastError,
+												runs: current.runs + 1,
+												nextAt,
+											},
+										);
+									}, ctx),
+							},
+							ctx,
+						);
+			void attempt
+				.catch((error) => {
+					if (!ctx.abortSignal?.aborted) reportError(`automation: workflow ${row.schedule}`, error, ctx);
+				})
+				.finally(() => {
+					running.delete(row.schedule);
+					// An attempt that ended (a reload) closed its timer: its successor arms its own.
+					if (ctx.abortSignal?.aborted !== true) arm(due.value);
+				});
 		};
 
 		/**
@@ -179,11 +339,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		// Its current rows first, then each change: a schedule made, changed, paused or run moves the timer.
 		self.on(due, ({ value }) => arm(value));
+		self.on(recovering, () => arm(due.value));
 
 		/** Schedule `schedule` within `scope`, in `tx`; refused as unknown outside it. */
 		const inScope = async (tx: Tx, schedule: ScheduleId, scope: Scope): Promise<ScheduleRow> => {
 			const row = await tx.get(schedules, { schedule });
-			if (row === undefined || (scope.kind === "session" && row.session !== scope.session))
+			if (
+				row === undefined ||
+				row.workflow !== undefined ||
+				(scope.kind === "session" && row.session !== scope.session)
+			)
 				throw noSchedule(schedule);
 			return row;
 		};
@@ -202,6 +367,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				return { ...row, ...changed };
 			}, ctx);
 
+		const configured = async (tx: Tx, schedule: ScheduleId, session: SessionId) => {
+			const row = await tx.get(schedules, { schedule });
+			if (row?.workflow === undefined || row.session !== session) throw noSchedule(schedule);
+			return row;
+		};
+
 		return {
 			all: self.derive([all], ([rows]) => ({ rows: rows.slice(0, OVERVIEW_MAX), more: rows.length > OVERVIEW_MAX })),
 			make: ({ session, name, prompt, every, first, soonest }, ctx) =>
@@ -213,7 +384,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							"args",
 							`automation: this session has ${SCHEDULES_MAX} schedules already, the most it may have: remove one first`,
 						);
-					const row: ScheduleRow = {
+					const row = {
 						schedule: uuidv7() as ScheduleId,
 						session,
 						name,
@@ -221,6 +392,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						every,
 						paused: false,
 						nextAt: first,
+						inFlight: false,
 						lastAt: epochOf(0),
 						runs: 0,
 						lastError: "",
@@ -229,8 +401,84 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(schedules, row);
 					return row;
 				}, ctx),
+			workflows: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
+					return items.filter((row) => row.workflow !== undefined).map(asWorkflow);
+				}, ctx),
+			saveWorkflow: ({ session, schedule, definition }, ctx) =>
+				self.tx(async (tx) => {
+					if (schedule !== undefined) {
+						const row = await configured(tx, schedule, session);
+						const triggerChanged = JSON.stringify(row.workflow!.trigger) !== JSON.stringify(definition.trigger);
+						const nextAt = epochOf(
+							definition.trigger.kind === "idle"
+								? Date.now()
+								: triggerChanged
+									? firstWorkflowSlot(definition.trigger, Date.now())
+									: row.nextAt,
+						);
+						tx.update(
+							schedules,
+							{ schedule },
+							{
+								name: definition.name,
+								workflow: definition,
+								nextAt,
+								idleSince:
+									definition.trigger.kind === "idle"
+										? row.workflow?.trigger.kind === "idle"
+											? row.idleSince
+											: epochNow()
+										: undefined,
+							},
+						);
+						return asWorkflow({ ...row, workflow: definition });
+					}
+					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
+					if (items.length >= SCHEDULES_MAX)
+						throw invalid("args", "automation: remove a schedule before adding another");
+					const row = {
+						schedule: uuidv7() as ScheduleId,
+						session,
+						name: definition.name,
+						workflow: definition,
+						prompt: "",
+						every: ONCE,
+						paused: true,
+						nextAt: epochOf(firstWorkflowSlot(definition.trigger, Date.now())),
+						inFlight: false,
+						lastAt: epochOf(0),
+						runs: 0,
+						lastError: "",
+						madeAt: epochNow(),
+					};
+					tx.put(schedules, row);
+					return asWorkflow(row);
+				}, ctx),
+			enableWorkflow: ({ session, schedule, enabled }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await configured(tx, schedule, session);
+					const now = Date.now();
+					const trigger = row.workflow!.trigger;
+					const due = enabled && trigger.kind === "idle" ? { nextAt: epochOf(now), idleSince: epochOf(now) } : {};
+					tx.update(schedules, { schedule }, { paused: !enabled, ...due });
+					return asWorkflow({ ...row, paused: !enabled });
+				}, ctx),
+			removeWorkflow: ({ session, schedule }, ctx) =>
+				self.tx(async (tx) => {
+					await configured(tx, schedule, session);
+					tx.delete(schedules, { schedule });
+					return null;
+				}, ctx),
 			ofSession: ({ session }, ctx) =>
-				self.tx(async (tx) => (await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items, ctx),
+				self.tx(
+					async (tx) =>
+						(await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items.filter(
+							(row) => row.workflow === undefined,
+						),
+					ctx,
+				),
 			change: ({ schedule, scope, name, prompt, every, next, soonest }, ctx) =>
 				update(
 					schedule,

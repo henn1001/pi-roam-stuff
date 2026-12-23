@@ -1,18 +1,19 @@
-// The automation plugin on the page: its tools kind's page (`switchesPage`: its switches in Settings), the coding
-// rail's Automations section (`rail-section.tsx`), its texts.
+// Registers the Automation tool switches, the Coding header action, and its hosted Automations page.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CalendarMonthIcon, CheckRow } from "@earendil-works/pi-roam/v1/web";
+import { CalendarMonthIcon, CheckRow, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { AUTOMATION_SWITCHES, AutomationToolsKind } from "./contract.ts";
+import { AUTOMATION_SWITCHES, AutomationsPageKind, AutomationToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { AUTOMATIONS_SECTION } from "./rail-section.tsx";
+import { AUTOMATIONS_SECTION, AutomationsPage, AutomationsRouteIcon, AutomationsView } from "./rail-section.tsx";
+import { WorkflowSettingsPart } from "./workflow-settings.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 	switchesPage(self, AutomationToolsKind, {
 		makeRow: CheckRow,
+		more: WorkflowSettingsPart,
 		title: messages.message("kindTitle"),
 		icon: CalendarMonthIcon,
 		switches: AUTOMATION_SWITCHES,
@@ -27,6 +28,14 @@ export default defineFacet((_host, self) => {
 			run: { label: messages.message("toolRun") },
 			remove: { label: messages.message("toolRemove") },
 		},
+	});
+	thingPage(self, AutomationsPageKind, {
+		title: messages.message("automations"),
+		icon: AutomationsRouteIcon,
+		configuration: true,
+		views: [
+			{ id: AutomationsView, title: messages.message("automations"), component: AutomationsPage, area: "main" },
+		],
 	});
 	self.contribute(CodingRailSections, [AUTOMATIONS_SECTION]);
 });

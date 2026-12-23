@@ -1,3 +1,4 @@
+import { workflowState } from "./workflow.ts";
 // One schedule's sheet, from its row in the rail's Automations section: its task, interval and next run (a one-off:
 // "Runs once at …", or "Ran once at …" once done), last run and its last failure, and Open session, Pause or Resume
 // (none for a one-off that is done), Run now and Delete (asked in place). The owners' overview makes the
@@ -51,8 +52,21 @@ export function ScheduleSheet({
 			<Stack data-automation-sheet={schedule} gap="medium">
 				<KeyValue.Grid>
 					<KeyValue.Key>{t("task")}</KeyValue.Key>
-					<KeyValue.Value style={{ whiteSpace: "pre-wrap" }}>{row.prompt}</KeyValue.Value>
-					{row.every === ONCE ? (
+					<KeyValue.Value style={{ whiteSpace: "pre-wrap" }}>
+						{row.workflow === undefined
+							? row.prompt
+							: row.workflow.actions.map(({ prompt }, index) => `${index + 1}. ${prompt}`).join("\n")}
+					</KeyValue.Value>
+					{row.workflow !== undefined ? (
+						<>
+							<KeyValue.Key>Status</KeyValue.Key>
+							<KeyValue.Value>
+								{workflowState(row.workflow.trigger, { ...row, enabled: !row.paused })}
+							</KeyValue.Value>
+							<KeyValue.Key>Last outcome</KeyValue.Key>
+							<KeyValue.Value>{row.outcome ?? "Not run"}</KeyValue.Value>
+						</>
+					) : row.every === ONCE ? (
 						<>
 							<KeyValue.Key>{t("when")}</KeyValue.Key>
 							<KeyValue.Value data-automation-once="">
@@ -89,7 +103,7 @@ export function ScheduleSheet({
 					>
 						{t("openSession")}
 					</Button>
-					{done ? null : (
+					{done || row.workflow !== undefined ? null : (
 						<Button
 							data-automation-toggle=""
 							hierarchy="secondary"
@@ -101,28 +115,32 @@ export function ScheduleSheet({
 							{row.paused ? t("resume") : t("pause")}
 						</Button>
 					)}
-					<Button
-						data-automation-run=""
-						hierarchy="secondary"
-						onClick={() => action.run((ctx) => overview.run({ schedule }, ctx))}
-						pending={action.pending}
-					>
-						{t("runNow")}
-					</Button>
-					<ConfirmPopover
-						act={t("remove")}
-						onConfirm={async (ctx) => {
-							await overview.remove({ schedule }, ctx);
-							onClose();
-						}}
-						text={t("removeConfirm")}
-						title={t("remove")}
-						trigger={
-							<Button data-automation-remove="" hierarchy="secondary" semantic="negative">
-								{t("remove")}
+					{row.workflow === undefined ? (
+						<>
+							<Button
+								data-automation-run=""
+								hierarchy="secondary"
+								onClick={() => action.run((ctx) => overview.run({ schedule }, ctx))}
+								pending={action.pending}
+							>
+								{t("runNow")}
 							</Button>
-						}
-					/>
+							<ConfirmPopover
+								act={t("remove")}
+								onConfirm={async (ctx) => {
+									await overview.remove({ schedule }, ctx);
+									onClose();
+								}}
+								text={t("removeConfirm")}
+								title={t("remove")}
+								trigger={
+									<Button data-automation-remove="" hierarchy="secondary" semantic="negative">
+										{t("remove")}
+									</Button>
+								}
+							/>
+						</>
+					) : null}
 				</Stack>
 				<ErrorLine text={action.error} />
 			</Stack>

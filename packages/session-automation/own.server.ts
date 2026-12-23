@@ -3,6 +3,7 @@
 
 import {
 	arr,
+	bool,
 	EpochMs,
 	int,
 	lit,
@@ -17,6 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Overview, ScheduleId, ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
+import { SavedWorkflow, WorkflowDefinition } from "./workflow.ts";
 
 /**
  * Whose schedules a call may act on: one session's (the agents' tools: another session's is refused as unknown) or
@@ -49,6 +51,13 @@ export const AutomationStore = automationPlugin.local("store", {
 			obj({ session: SessionId, name: str(), prompt: str(), every: int(), first: EpochMs, soonest: EpochMs }),
 			ScheduleRow,
 		),
+		workflows: method(obj({ session: SessionId }), arr(SavedWorkflow)),
+		saveWorkflow: method(
+			obj({ session: SessionId, schedule: opt(ScheduleId), definition: WorkflowDefinition }),
+			SavedWorkflow,
+		),
+		enableWorkflow: method(obj({ session: SessionId, schedule: ScheduleId, enabled: bool() }), SavedWorkflow),
+		removeWorkflow: method(obj({ session: SessionId, schedule: ScheduleId }), nul()),
 		ofSession: method(obj({ session: SessionId }), arr(ScheduleRow)),
 		change: method(
 			obj({

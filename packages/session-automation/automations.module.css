@@ -1,0 +1,249 @@
+/* Coding 1.10 also renders view-bearing Things as generic rail rows. Hide only our fixed route's row. */
+[data-coding-item]:has(.routeIcon) {
+	display: none;
+}
+.routeIcon {
+	display: inline-flex;
+}
+.railLink {
+	justify-content: flex-start;
+	inline-size: 100%;
+}
+.railLink[aria-current="page"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+.screen {
+	block-size: 100%;
+	overflow: auto;
+}
+.page {
+	max-inline-size: 66rem;
+	margin-inline: auto;
+	padding: 2rem clamp(1rem, 4vw, 3rem);
+}
+.hero,
+.actionHead,
+.dialogHead,
+.dialogFoot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.6rem;
+}
+.hero {
+	align-items: flex-start;
+	flex-wrap: wrap;
+	margin-block-end: 1.5rem;
+}
+.hero h1,
+.hero p,
+.dialog p,
+.dialog h2,
+.dialog h3,
+.settings h3,
+.settings p {
+	margin: 0;
+}
+.hero h1 {
+	font-size: 1.5rem;
+	font-weight: 650;
+}
+.hero p {
+	margin-block-start: 0.3rem;
+	color: var(--semantic-color-text-secondary);
+}
+.list {
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 0.5rem;
+}
+.list table {
+	inline-size: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+.list th,
+.list td {
+	padding: 0.65rem 0.75rem;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+.list th:first-child {
+	inline-size: 40%;
+}
+.list th:last-child {
+	inline-size: 3.5rem;
+}
+.columns {
+	background: var(--semantic-color-background-fill-ghost-neutral);
+}
+.list td {
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+	block-size: 4.25rem;
+}
+.row:hover,
+.row:focus-within {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+.title {
+	font: inherit;
+	font-weight: 600;
+	color: inherit;
+	text-align: start;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+.title:hover {
+	text-decoration: underline;
+}
+.hint {
+	font-size: 0.8125rem;
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+.status {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	font-size: 0.8125rem;
+}
+.status::before {
+	content: "";
+	inline-size: 0.375rem;
+	block-size: 0.375rem;
+	border-radius: 50%;
+	background: var(--semantic-color-text-secondary);
+}
+.status[data-active="true"]::before {
+	background: var(--semantic-color-focus-halo);
+}
+.empty {
+	padding: 1.5rem;
+	text-align: center;
+}
+.dialog {
+	inline-size: min(35rem, calc(100vw - 1.5rem));
+	max-inline-size: none;
+	padding: 0;
+}
+.form {
+	display: flex;
+	flex-direction: column;
+	max-block-size: calc(100dvh - 2rem);
+}
+.dialogHead,
+.dialogBody,
+.dialogFoot {
+	padding: 1rem 1.2rem;
+}
+.dialogHead,
+.dialogFoot {
+	flex-shrink: 0;
+}
+.dialogHead {
+	align-items: flex-start;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+.dialogBody {
+	min-block-size: 0;
+	overflow: auto;
+}
+.fields {
+	display: grid;
+	gap: 1rem;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.dialogFoot {
+	flex-wrap: wrap;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.footerButtons {
+	display: flex;
+	gap: 0.4rem;
+	margin-inline-start: auto;
+}
+.field,
+.actions,
+.triggers {
+	display: grid;
+	gap: 0.35rem;
+	min-inline-size: 0;
+}
+.field > span,
+.dialog h3 {
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+.field textarea {
+	min-block-size: 4.125rem;
+	resize: vertical;
+}
+.field select,
+.field input[type="number"],
+.field input[type="time"] {
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2rem;
+	padding: 0.35rem 0.5rem;
+	background: var(--semantic-color-background-canvas);
+	color: inherit;
+	font: inherit;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 0.3rem;
+}
+.field select:focus-visible,
+.field input:focus-visible,
+.title:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-halo);
+	outline-offset: 2px;
+}
+.actions,
+.triggers {
+	gap: 0.5rem;
+}
+.triggers {
+	padding-block-start: 0.75rem;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.pair {
+	display: grid;
+	gap: 0.65rem;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.type {
+	display: inline-block;
+	margin-inline-start: 0.25rem;
+	padding: 0.06rem 0.3rem;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 0.25rem;
+}
+.addAction {
+	justify-self: start;
+}
+.settings {
+	display: grid;
+	align-self: stretch;
+	gap: 0.6rem;
+	margin-block: 0.75rem;
+}
+.settingsRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	padding-block: 0.3rem;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+@media (max-width: 700px) {
+	.list th:first-child {
+		inline-size: 53%;
+	}
+	.triggerColumn {
+		display: none;
+	}
+}

@@ -1,0 +1,7 @@
+{
+	"name": "henn1001.workflow-test-gate",
+	"version": "0.1.0",
+	"title": "Workflow test gate",
+	"description": "A test-only gate that holds model generation while a workflow is edited or restarted.",
+	"requires": ["pi.harness"]
+}

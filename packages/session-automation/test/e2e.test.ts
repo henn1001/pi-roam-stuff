@@ -6,7 +6,7 @@
 // case.
 
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -21,6 +21,7 @@ import {
 	ThingsList,
 	until,
 	uuidv7,
+	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -29,6 +30,7 @@ import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/serv
 import {
 	AgentConversation,
 	AgentKind,
+	SessionControl,
 	SessionDefaultsKind,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
@@ -46,6 +48,8 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
+import { PromptWorker, type WorkflowDefinition, WorkflowSettings } from "../workflow.ts";
+import { Gate } from "./fixtures/gate/contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -71,7 +75,7 @@ function script(code: string): string {
 /** The first session's agent: schedules "News" every hour, due a minute ago, then answers each run. */
 const FIRST_SCRIPT = [
 	script(
-		"return await tools.badlogic__automation__tools__schedule({ name: 'News', prompt: 'Check the news', " +
+		"return await tools.henn1001__session_automation__tools__schedule({ name: 'News', prompt: 'Check the news', " +
 			"every: '1h', first: new Date(Date.now() - 60000).toISOString() });",
 	),
 	"Scheduled.",
@@ -152,7 +156,7 @@ function pluginInputs(session: SessionId, count: number): Promise<readonly Entry
 		const ofPlugin = (view: ConversationView | null) =>
 			(view?.entries ?? []).filter((entry) => {
 				const author = inputAuthor(entry);
-				return author?.kind === "plugin" && author.plugin === "badlogic.automation";
+				return author?.kind === "plugin" && author.plugin === "henn1001.session-automation";
 			});
 		const view = (await until(
 			read.view,
@@ -176,9 +180,13 @@ function overview(test: (rows: readonly ScheduleRow[]) => boolean, what: string)
 	});
 }
 
-beforeEach(async () => {
+beforeEach(async (test) => {
 	plugin = await pluginCopy();
-	t = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
+	const gated = test.name.startsWith("gated:") ? [join(ROOT, "test/fixtures/gate")] : [];
+	t = await testServer(
+		{ plugins: [plugin, TEST_MODEL_PROVIDER, ...gated], idleMs: gated.length ? 30_000 : undefined },
+		context,
+	);
 	owner = await machineOwner(t, context);
 	pi = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 });
@@ -229,7 +237,7 @@ it("lets the owners run, pause, resume and delete any schedule", async () => {
 
 /** A code mode answer making the one-off "Reminder", due 1.5 s from when it runs. */
 const REMINDER = script(
-	"return await tools.badlogic__automation__tools__schedule({ name: 'Reminder', prompt: 'Remind me to call Ann', " +
+	"return await tools.henn1001__session_automation__tools__schedule({ name: 'Reminder', prompt: 'Remind me to call Ann', " +
 		"first: new Date(Date.now() + 1500).toISOString() });",
 );
 
@@ -291,7 +299,7 @@ it("runs a one-off once at its time and keeps it done: run now runs it again, re
 
 it("moves a done one-off to a new time, where it runs again, and makes it repeat with an interval", async () => {
 	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
-	const tools = "tools.badlogic__automation__tools__";
+	const tools = "tools.henn1001__session_automation__tools__";
 	const mine = `(await ${tools}list({})).schedules[0].schedule`;
 	await sessionsAnswer([
 		REMINDER,
@@ -333,7 +341,7 @@ it("keeps another session's agent off a schedule: unknown to it, unchanged", asy
 	const [row] = await overview((rows) => rows[0]?.runs === 1, "the first run");
 	await sessionsAnswer([
 		script(
-			"try { await tools.badlogic__automation__tools__pause({ schedule: " +
+			"try { await tools.henn1001__session_automation__tools__pause({ schedule: " +
 				`${JSON.stringify(row!.schedule)} }); return 'paused'; } catch (error) { return 'refused: ' + error.message; }`,
 		),
 		"Done.",
@@ -354,4 +362,361 @@ it("keeps another session's agent off a schedule: unknown to it, unchanged", asy
 	assert.match(JSON.stringify(answered?.entries), /refused: [^"]*no schedule/);
 	const [after] = await overview((rows) => rows.length === 1, "the schedule");
 	assert.equal(after!.paused, false);
+});
+
+it("stores reordered workflow prompts within a Configure-gated session", async () => {
+	const session = await newSession("Workflow settings");
+	const definition: WorkflowDefinition = {
+		name: "Alarm",
+		trigger: { kind: "idle", minutes: 30 },
+		actions: [
+			{ kind: "prompt", prompt: "A" },
+			{ kind: "prompt", prompt: "B" },
+		],
+	};
+	const schedule = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		const made = await settings.save({ definition }, ctx);
+		assert.equal(made.enabled, false);
+		await settings.save(
+			{ schedule: made.schedule, definition: { ...definition, actions: [...definition.actions].reverse() } },
+			ctx,
+		);
+		assert.deepEqual(
+			(await settings.list({}, ctx))[0]?.definition.actions.map(({ prompt }) => prompt),
+			["B", "A"],
+		);
+		assert.equal((await settings.enable({ schedule: made.schedule, enabled: true }, ctx)).enabled, true);
+		assert.equal((await settings.enable({ schedule: made.schedule, enabled: false }, ctx)).enabled, false);
+		return made.schedule;
+	});
+	await appendFile(join(plugin, "server.ts"), "\nconsole.info('workflow settings test reload');\n");
+	await t.apply(context);
+	const stranger = await person(t, { name: "Stranger", in: [] }, context);
+	await assert.rejects(
+		as(stranger, async (ctx) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure");
+			if (settings === undefined) throw new Error("Configure not granted");
+			await settings.save({ definition }, ctx);
+		}),
+	);
+	await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		assert.deepEqual(
+			(await settings.list({}, ctx))[0]?.definition.actions.map(({ prompt }) => prompt),
+			["B", "A"],
+		);
+		await settings.remove({ schedule }, ctx);
+		assert.deepEqual(await settings.list({}, ctx), []);
+	});
+});
+
+it("runs a saved one-shot workflow in prompt order without a browser", async (test) => {
+	await sessionsAnswer(["First answer", "Second answer"]);
+	const session = await newSession("Timed workflow");
+	const definition: WorkflowDefinition = {
+		name: "A due workflow",
+		trigger: { kind: "delay", minutes: 1 },
+		actions: [
+			{ kind: "prompt", prompt: "First prompt" },
+			{ kind: "prompt", prompt: "Second prompt" },
+		],
+	};
+	const schedule = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		return (await settings.save({ definition }, ctx)).schedule;
+	});
+	const now = Date.now.bind(Date);
+	test.mock.method(Date, "now", () => now() + 61_000);
+	await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		await settings.enable({ schedule, enabled: true }, ctx);
+	});
+	const [first, second] = await pluginInputs(session, 2);
+	assert.match(JSON.stringify(first?.model), /First prompt/);
+	assert.match(JSON.stringify(second?.model), /Second prompt/);
+	const [row] = await overview((rows) => rows[0]?.runs === 1, "the workflow's outcome");
+	assert.equal(row?.nextAt, 0);
+	assert.equal(row?.lastError, "");
+});
+
+it("skips archived and removes deleted sessions when their workflows become due", async (test) => {
+	const archived = await newSession("Archived target");
+	const removed = await newSession("Removed target");
+	const wake = await newSession("Timer wake");
+	const definition: WorkflowDefinition = {
+		name: "Should not send",
+		trigger: { kind: "delay", minutes: 1 },
+		actions: [{ kind: "prompt", prompt: "Unexpected prompt" }],
+	};
+	const scheduled = await as(owner, async (ctx) => {
+		const make = async (session: SessionId, enabled: boolean) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+			const { schedule } = await settings.save({ definition }, ctx);
+			if (enabled) await settings.enable({ schedule, enabled }, ctx);
+			return schedule;
+		};
+		const archivedSchedule = await make(archived, true);
+		const removedSchedule = await make(removed, true);
+		const wakeSchedule = await make(wake, false);
+		const move = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
+		await move.archiveWorkspace({ workspace: archived as unknown as WorkspaceId, archived: true }, ctx);
+		await move.removeWorkspace({ workspace: removed as unknown as WorkspaceId }, ctx);
+		return { archivedSchedule, removedSchedule, wakeSchedule };
+	});
+	const now = Date.now.bind(Date);
+	test.mock.method(Date, "now", () => now() + 61_000);
+	await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session: wake }), "configure")!;
+		await settings.enable({ schedule: scheduled.wakeSchedule, enabled: true }, ctx);
+	});
+	const rows = await overview(
+		(items) =>
+			items.some((row) => row.schedule === scheduled.archivedSchedule && row.lastError === "Session archived") &&
+			!items.some((row) => row.schedule === scheduled.removedSchedule),
+		"archived skip and deleted schedule removal",
+	);
+	assert.equal(rows.find((row) => row.schedule === scheduled.archivedSchedule)?.nextAt, 0);
+});
+
+it("gated: recovers a sent prompt, keeps the original target and action snapshot", async (test) => {
+	await sessionsAnswer(["First answer", "Second answer"]);
+	const session = await newSession("Pinned workflow");
+	const original = await t.host.root(async (ctx) => (await ctx.get(PromptWorker, { session })).main({}, ctx), context);
+	assert.ok(original);
+	await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).blockAfterAnswer({}, ctx), context);
+	const definition: WorkflowDefinition = {
+		name: "Pinned workflow",
+		trigger: { kind: "delay", minutes: 1 },
+		actions: [
+			{ kind: "prompt", prompt: "Original first" },
+			{ kind: "prompt", prompt: "Original second" },
+		],
+	};
+	const schedule = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		return (await settings.save({ definition }, ctx)).schedule;
+	});
+	const now = Date.now.bind(Date);
+	test.mock.method(Date, "now", () => now() + 61_000);
+	await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		await settings.enable({ schedule, enabled: true }, ctx);
+	});
+	await entriesOf(
+		session,
+		(entries) => JSON.stringify(entries).includes("First answer"),
+		"first answer with after-run work still held",
+	);
+	const other = await t.host.root(async (ctx) => {
+		const gate = await ctx.get(Gate, { session });
+		await gate.wait({}, within("first prompt after-run work held", ctx));
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		assert.equal(await gate.pendingInputs({}, ctx), 0);
+		assert.equal((await (await ctx.get(PromptWorker, { session })).idle({}, ctx)).busy, true);
+		return gate.createConversation({}, ctx);
+	}, context);
+	await as(owner, async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, ctx)).rows;
+		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+		await withTicks(agent, "configure")!.setMain({ conversation: other }, ctx);
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		await settings.save(
+			{ schedule, definition: { ...definition, actions: [{ kind: "prompt", prompt: "Edited prompt" }] } },
+			ctx,
+		);
+	});
+	t = await t.restart(context);
+	await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).unblock({}, ctx), context);
+	const [row] = await overview((rows) => rows[0]?.outcome === "success", "original occurrence completed");
+	assert.equal(row?.runs, 1);
+	const inputs = await as(owner, async (ctx) => {
+		const feed = await ctx.get(AgentConversation, { session, conversation: original });
+		const view = await until(withTicks(feed, "read")!.view, (value) => value !== null, ctx);
+		return (view as ConversationView).entries.filter((entry) => inputAuthor(entry)?.kind === "plugin");
+	});
+	assert.equal(inputs.length, 2);
+	assert.match(JSON.stringify(inputs[0]), /Original first/);
+	assert.match(JSON.stringify(inputs[1]), /Original second/);
+	assert.doesNotMatch(JSON.stringify(inputs), /Edited prompt/);
+});
+
+for (const mode of ["failed", "stopped", "unconfirmed"] as const) {
+	it(`gated: ends the occurrence after a ${mode} first prompt without advancing or auditing into chat`, async (test) => {
+		if (mode !== "failed") await sessionsAnswer(["First answer", "Unexpected second answer"]);
+		const session = await newSession(`${mode} workflow`);
+		const main = await t.host.root(async (ctx) => (await ctx.get(PromptWorker, { session })).main({}, ctx), context);
+		assert.ok(main);
+		const definition: WorkflowDefinition = {
+			name: mode,
+			trigger: { kind: "delay", minutes: 1 },
+			actions: [
+				{ kind: "prompt", prompt: "First prompt" },
+				{ kind: "prompt", prompt: "Do not send" },
+			],
+		};
+		const schedule = await as(owner, async (ctx) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+			return (await settings.save({ definition }, ctx)).schedule;
+		});
+		const now = Date.now.bind(Date);
+		test.mock.method(Date, "now", () => now() + 61_000);
+		await as(owner, async (ctx) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+			await settings.enable({ schedule, enabled: true }, ctx);
+		});
+		if (mode !== "failed") {
+			const workerPid = await t.host.root(async (ctx) => {
+				const gate = await ctx.get(Gate, { session });
+				await gate.wait({}, within("first prompt admitted", ctx));
+				if (mode === "stopped") {
+					await (await ctx.get(SessionControl, { session })).stop({ conversation: main }, ctx);
+				} else {
+					await gate.omitMarker({ conversation: main }, ctx);
+				}
+				return gate.pid({}, ctx);
+			}, context);
+			if (mode === "unconfirmed") {
+				assert.notEqual(workerPid, process.pid);
+				process.kill(workerPid, "SIGKILL");
+				t = await t.restart(context);
+				await t.host.root(async (ctx) => {
+					const gate = await ctx.get(Gate, { session });
+					assert.notEqual(await gate.pid({}, ctx), workerPid);
+					await gate.unblock({}, ctx);
+				}, context);
+			}
+		}
+		const expected = mode === "unconfirmed" ? "unknown" : "failed";
+		const [row] = await overview((rows) => rows[0]?.outcome === expected, "the workflow's terminal outcome");
+		assert.equal(row?.runs, 1);
+		await as(owner, async (ctx) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+			const [saved] = await settings.list({}, ctx);
+			assert.equal(saved?.outcome, expected);
+			assert.equal(saved?.inFlight, false);
+		});
+		const entries = await entriesOf(session, (all) => all.length > 0, "first input recorded");
+		assert.equal(entries.filter((entry) => inputAuthor(entry)?.kind === "plugin").length, 1);
+		assert.doesNotMatch(JSON.stringify(entries), /Do not send|Unexpected second/);
+	});
+}
+
+it("gated: recurring idle waits a fresh full interval after settlement and restart", async (test) => {
+	await sessionsAnswer(["Recurring answer", "A brief independent answer", "Recurring answer"]);
+	const session = await newSession("Recurring idle");
+	const definition: WorkflowDefinition = {
+		name: "Recurring idle",
+		trigger: { kind: "idle", minutes: 1 },
+		actions: [{ kind: "prompt", prompt: "Idle prompt" }],
+	};
+	const schedule = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		const { schedule } = await settings.save({ definition }, ctx);
+		await settings.enable({ schedule, enabled: true }, ctx);
+		return schedule;
+	});
+	const wall = Date.now.bind(Date);
+	let offset = 0;
+	test.mock.method(Date, "now", () => wall() + offset);
+	const check = () =>
+		as(owner, async (ctx) => {
+			const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+			await settings.save({ schedule, definition }, ctx);
+		});
+	const advance = async (ms: number) => {
+		offset += ms;
+		await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).advanceIdleClock({ ms }, ctx), context);
+		await check();
+	};
+	const waiting = (runs: number) =>
+		overview(
+			(rows) => rows[0]?.runs === runs && !rows[0].inFlight && rows[0].nextAt > Date.now(),
+			`idle check after ${runs} occurrences`,
+		);
+	await waiting(0);
+	await advance(61_000);
+	await t.host.root(async (ctx) => {
+		const gate = await ctx.get(Gate, { session });
+		await gate.wait({}, within("first idle occurrence admitted", ctx));
+	}, context);
+	// The worker is still running the prompt; another interval cannot overlap it.
+	await advance(120_000);
+	await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).unblock({}, ctx), context);
+	await waiting(1);
+	await advance(30_000);
+	await waiting(1);
+	await say(session, "Brief independent activity");
+	await entriesOf(
+		session,
+		(entries) => JSON.stringify(entries).includes("A brief independent answer"),
+		"brief intervening run completed",
+	);
+	await advance(31_000);
+	await waiting(1);
+	await advance(31_000);
+	await waiting(2);
+	t = await t.restart(context);
+	offset += 300_000;
+	await check();
+	await waiting(2);
+	await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).unblock({}, ctx), context);
+	await advance(61_000);
+	await waiting(3);
+	assert.equal((await pluginInputs(session, 3)).length, 3);
+});
+
+it("gated: full-session idle still sees a real subagent after the main turn answers", async () => {
+	await sessionsAnswer([
+		script('return await tools.pi__subagents__tools__spawn({name:"Reviewer",task:"Respond.",wait:false});'),
+		"Parent finished",
+	]);
+	const session = await newSession("Subagent activity");
+	const idle = () => t.host.root(async (ctx) => (await ctx.get(PromptWorker, { session })).idle({}, ctx), context);
+	await t.host.root(async (ctx) => {
+		const root = await (await ctx.get(PromptWorker, { session })).main({}, ctx);
+		assert.ok(root);
+		await (await ctx.get(Gate, { session })).blockOutside({ root }, ctx);
+	}, context);
+	await idle();
+	await say(session, "Start a reviewer and report back now");
+	await t.host.root(
+		async (ctx) => (await ctx.get(Gate, { session })).wait({}, within("subagent in flight", ctx)),
+		context,
+	);
+	await entriesOf(session, (entries) => JSON.stringify(entries).includes("Parent finished"), "parent answered");
+	assert.equal((await idle()).busy, true);
+	await t.host.root(async (ctx) => (await ctx.get(Gate, { session })).unblock({}, ctx), context);
+});
+
+it("runs one overdue cron prompt and advances to a future slot", async (test) => {
+	await sessionsAnswer(["Cron answer"]);
+	const session = await newSession("Calendar workflow");
+	const schedule = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		return (
+			await settings.save(
+				{
+					definition: {
+						name: "Calendar workflow",
+						trigger: { kind: "cron", expression: "* * * * *", timeZone: "Europe/Vienna" },
+						actions: [{ kind: "prompt", prompt: "Check the calendar" }],
+					},
+				},
+				ctx,
+			)
+		).schedule;
+	});
+	const fixed = Date.now() + 325_000;
+	test.mock.method(Date, "now", () => fixed);
+	await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		await settings.enable({ schedule, enabled: true }, ctx);
+	});
+	const [input] = await pluginInputs(session, 1);
+	assert.match(JSON.stringify(input?.model), /Check the calendar/);
+	const [row] = await overview((rows) => rows[0]?.outcome === "success", "the cron catch-up occurrence");
+	assert.equal(row?.runs, 1);
+	assert.ok(row!.nextAt > fixed);
 });

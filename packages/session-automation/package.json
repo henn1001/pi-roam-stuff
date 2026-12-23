@@ -1,5 +1,5 @@
 {
-	"name": "badlogic-automation",
+	"name": "henn1001-session-automation",
 	"version": "0.1.0",
 	"description": "Schedules that wake a session's agent on a timer: the agent sets them up, each run's input is the schedule's task, its answer the report.",
 	"keywords": [
@@ -18,11 +18,11 @@
 		"node": ">=26.15.1"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-roam": "^1.11.0"
+		"@earendil-works/pi-roam": "^1.10.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.3.5",
-		"@earendil-works/pi-roam": "1.11.0",
+		"@earendil-works/pi-roam": "1.10.0",
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"@types/node": "22.19.19",

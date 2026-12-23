@@ -1,15 +1,16 @@
 // The automation plugin on the server: the schedules' store and their runs (`store.ts`), the agents' object their tools
-// call (`agents.ts`), the owners' overview the coding rail holds, and the tools kind's switches (`serveToolSwitches`).
+// call (`agents.ts`), the owners' Automations overview, and the tools kind's switches (`serveToolSwitches`).
 
 import { defineFacet, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { admitOwner } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { serveAgents } from "./agents.ts";
-import { AUTOMATION_SWITCHES, AutomationToolsKind } from "./contract.ts";
+import { AUTOMATION_SWITCHES, AutomationSessions, AutomationsPageKind, AutomationToolsKind } from "./contract.ts";
 import { AutomationStore } from "./own.server.ts";
 import { AutomationOverview } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
+import { serveWorkflowSettings } from "./settings.server.ts";
 import { serveStore } from "./store.ts";
 
 /** The automation tools' switches, a value per thing (`switchesValue`). */
@@ -21,7 +22,10 @@ const AutomationSwitches = automationPlugin.thingValue(
 
 export default defineFacet((host) => {
 	serveToolSwitches(host, AutomationToolsKind, AUTOMATION_SWITCHES, AutomationSwitches);
+	thingServer(host, AutomationsPageKind, { implement: () => ({}) });
+	serveSelections(host, [AutomationSessions]);
 	serveStore(host);
+	serveWorkflowSettings(host);
 	serveAgents(host);
 	serveOverview(host);
 });

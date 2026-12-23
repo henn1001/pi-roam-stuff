@@ -3,7 +3,6 @@
 
 import {
 	arr,
-	type Brand,
 	bool,
 	EpochMs,
 	int,
@@ -19,17 +18,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { automationPlugin } from "./plugin.ts";
 
-/** A schedule's id (a UUIDv7 the store mints). */
-export type ScheduleId = Brand<string, "badlogic.automation.schedule">;
+import { NAME_MAX, PROMPT_MAX, ScheduleId, WorkflowDefinition, WorkflowOutcome } from "./workflow.ts";
 
-/** A schedule's id as a schema (see `ScheduleId`). */
-export const ScheduleId = str<ScheduleId>({ min: 1, max: 64 });
-
-/** The longest name of a schedule. */
-export const NAME_MAX = 100;
-
-/** The longest task of a schedule (what each run is asked). */
-export const PROMPT_MAX = 20_000;
+export { ScheduleId } from "./workflow.ts";
 
 /** The most schedules one session has. */
 export const SCHEDULES_MAX = 20;
@@ -52,6 +43,9 @@ export const ScheduleRow = obj({
 	runs: int(),
 	lastError: str(),
 	madeAt: EpochMs,
+	workflow: opt(WorkflowDefinition),
+	outcome: opt(WorkflowOutcome),
+	inFlight: opt(bool()),
 });
 
 /** A schedule as the store keeps it (see `ScheduleRow`). */

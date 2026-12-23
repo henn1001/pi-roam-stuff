@@ -1,9 +1,10 @@
 // The README's screenshots, from a real Pi Roam server with this plugin and a faux model: three sessions' agents make
 // five schedules (one runs at once and is answered, one is paused, a one-off reminder in two hours, a one-off follow-up
-// that ran and is done), then the coding rail's Automations section, the follow-up's sheet on a desktop, the
+// that ran and is done), then the Automations tab, the create and edit dialog, the follow-up's sheet on a desktop, the
 // reminder's on a phone, and the session the tweets' run arrived in. A browser test: it runs only with
 // `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
 
+import assert from "node:assert/strict";
 import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +44,7 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
+import { AutomationToolsKind } from "../contract.ts";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -63,7 +65,7 @@ function script(code: string): string {
 	return callAnswer("codemode", { code });
 }
 
-const TOOLS = "tools.badlogic__automation__tools__";
+const TOOLS = "tools.henn1001__session_automation__tools__";
 
 /** The first session's agent: schedules the tweets every 13 hours, due a minute ago, then answers its run. */
 const TWEETS_SCRIPT = [
@@ -146,20 +148,82 @@ it("leaves the README's screenshots", BROWSER, async () => {
 			`[data-automation-row="${rows.find((row) => row.name === name)!.schedule}"] [data-automation-manage]`;
 
 		await sharp(b, DESKTOP);
+		await b.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.open("/?app=pi.coding.app");
+		await b.wait(`document.querySelector("[data-automation-nav]") !== null`);
+		assert.equal(await b.evaluate(`document.querySelectorAll("[data-automation-row]").length`), 0);
+		await b.click("[data-automation-nav]");
 		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 5`);
+		assert.equal(
+			await b.evaluate(
+				`Array.from(document.querySelectorAll("[data-coding-sidebar] a")).filter(a => a.offsetWidth > 0 && a.textContent.trim() === "Automations").length`,
+			),
+			1,
+		);
+		assert.equal(
+			await b.evaluate(`document.querySelectorAll("[data-coding-sidebar] [data-automation-row]").length`),
+			0,
+		);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("once, in 2h")`);
 		await b.wait(`document.querySelector("[data-automation-done]") !== null`);
-		// A wider rail, as a person drags its border: the longest name fits on its line.
-		const splitter = await b.box("[data-coding-splitter]");
-		await b.drag("[data-coding-splitter]", splitter.x + splitter.width / 2 + 80, splitter.y + splitter.height / 2);
-		await shot(b, "1-rail", await railClip(b));
+		await shot(b, "1-automations");
+		await b.evaluate(
+			`Array.from(document.querySelectorAll("button")).find(b => b.textContent === "New automation").click()`,
+		);
+		const dialog = "[data-automation-editor]";
+		await b.wait(`document.querySelector('${dialog} select')?.options.length > 1`);
+		await b.type(`${dialog} input[id$="-name"]`, "Release check");
+		await select(b, `${dialog} select`, review);
+		await b.type(`${dialog} textarea`, "Check the release checklist.");
+		await b.click(`${dialog} button[aria-haspopup="menu"]`);
+		await b.click('[role="menuitem"]');
+		// The textareas are in distinct blocks, so select the second action by its accessible label's target.
+		await b.type(`${dialog} textarea[id$="-1"]`, "Draft a status update.");
+		await b.click(`${dialog} button[aria-label="Move up action 2"]`);
+		await select(b, `${dialog} select:has(option[value="weekly"])`, "weekly");
+		await shot(b, "2-editor");
+		await b.click(`${dialog} button[type="submit"]`);
+		await b.wait(`document.querySelectorAll("[data-automation-row]").length === 6`);
+		const [created] = (await overview(world, (rows) => rows.some((row) => row.name === "Release check"))).filter(
+			(row) => row.name === "Release check",
+		);
+		assert.equal(created?.paused, true);
+		assert.deepEqual(
+			created?.workflow?.actions.map((action) => action.prompt),
+			["Draft a status update.", "Check the release checklist."],
+		);
+		assert.equal(created?.workflow?.trigger.kind, "cron");
+		await b.click(`[data-automation-row="${created?.schedule}"] button`);
+		await b.wait(`document.querySelector("${dialog}")?.textContent.includes("Edit automation")`);
+		assert.equal(
+			await b.evaluate(`document.querySelector('${dialog} select:has(option[value="weekly"])').value`),
+			"weekly",
+		);
+		await b.evaluate(
+			`(() => { const name = document.querySelector('${dialog} input[id$="-name"]'); name.focus(); name.setSelectionRange(name.value.length, name.value.length); })()`,
+		);
+		await b.call("Input.insertText", { text: " updated" });
+		await b.click(`${dialog} button[type="submit"]`);
+		await b.wait(`document.querySelector("${dialog}") === null`);
+		const edited = (await overview(world, (rows) => rows.some((row) => row.name === "Release check updated"))).find(
+			(row) => row.schedule === created?.schedule,
+		);
+		assert.deepEqual(edited?.workflow?.trigger, created?.workflow?.trigger);
+		assert.deepEqual(edited?.workflow?.actions, created?.workflow?.actions);
+		assert.equal(edited?.nextAt, created?.nextAt);
+		const editedMenu = `[data-automation-manage="${edited?.schedule}"]`;
+		await b.click(editedMenu);
+		await chooseMenuItem(b, "Resume");
+		await overview(world, (rows) => rows.some((row) => row.schedule === edited?.schedule && !row.paused));
+		await b.click(editedMenu);
+		await chooseMenuItem(b, "Pause");
+		await overview(world, (rows) => rows.some((row) => row.schedule === edited?.schedule && row.paused));
 
 		await b.click(manage("Review of PR #412"));
 		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
 		await b.settled("[data-automation-sheet]");
-		await shot(b, "2-sheet");
+		await shot(b, "3-details");
 		await b.escape();
 		await b.wait(`document.querySelector("[data-automation-sheet]") === null`);
 
@@ -167,17 +231,32 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.reload();
 		await b.click("[data-coding-rail-open]");
 		await b.settled("[data-coding-drawer]");
-		await b.click(`[data-coding-drawer] ${manage("Call the dentist")}`);
+		await b.click("[data-coding-drawer] [data-automation-nav]");
+		await b.wait(`document.querySelector("[data-coding-drawer]") === null`);
+		await b.click(manage("Call the dentist"));
 		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
 		await b.settled("[data-automation-sheet]");
-		await shot(b, "3-sheet-phone", await phoneClip(b));
+		await shot(b, "4-details-phone", await phoneClip(b));
 
 		await sharp(b, DESKTOP);
 		await page.open("/?app=pi.coding.app");
-		await b.click(`[data-automation-row] a[href*="${tweets}"]`);
+		await b.click("[data-automation-nav]");
+		await b.click(manage("Tweets from @badlogicgames"));
+		await b.evaluate(
+			`Array.from(document.querySelectorAll("[data-automation-sheet] button")).find(b => b.textContent === "Open session").click()`,
+		);
 		await b.wait(`document.body.textContent.includes("Nothing that needs an answer from you.")`);
 		await b.wait(`document.body.textContent.includes("Schedule: Tweets from @badlogicgames")`);
-		await shot(b, "4-run");
+		await shot(b, "5-run");
+
+		const tools = await page.server.host.get(OneThing, { kind: AutomationToolsKind.name }, context);
+		const thing = await until(tools.thing, (id) => id !== "", within("the Automation tools", context));
+		await page.open(`/at/w/${review}/t/${thing}/settings?from=pi.coding.app`);
+		const settings = 'section[aria-label="Session Automation"]';
+		await b.wait(`document.querySelector('${settings}')?.textContent.includes("Release check updated")`);
+		const section = await b.box(settings);
+		const switches = await b.box("[data-switches-settings] [data-switches]");
+		assert.ok(Math.abs(section.x - switches.x) < 1 && Math.abs(section.width - switches.width) < 1);
 	} finally {
 		delete process.env.AUTOMATION_ONCE_LEAD_MS;
 		await page.close(context);
@@ -189,7 +268,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 async function pluginCopy(): Promise<string> {
 	const copy = await mkdtemp(join(tmpdir(), "automation-shots-"));
 	for (const name of await readdir(ROOT))
-		if (/\.(ts|tsx|json|md)$/.test(name) && name !== "package-lock.json")
+		if (/\.(ts|tsx|json|md|css)$/.test(name) && name !== "package-lock.json")
 			await cp(join(ROOT, name), join(copy, name));
 	return copy;
 }
@@ -278,11 +357,17 @@ async function sharp(b: Browser, viewport: Viewport): Promise<void> {
 /** A part of the page, in CSS pixels. */
 type Clip = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 
-/** The rail, from its top to a little below the Automations section (the sessions and Archive under it). */
-async function railClip(b: Browser): Promise<Clip> {
-	const rail = await b.box("[data-coding-sidebar]");
-	const section = await b.box("[data-automation-section]");
-	return { x: rail.x, y: rail.y, width: rail.width, height: section.y + section.height + 135 - rail.y };
+async function chooseMenuItem(b: Browser, label: string): Promise<void> {
+	const item = `Array.from(document.querySelectorAll('[role="menuitem"]')).find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
+	await b.wait(item);
+	await b.evaluate(`${item}.click()`);
+}
+
+/** Selects a native option and emits the same bubbling change React receives from the browser. */
+async function select(b: Browser, selector: string, value: string): Promise<void> {
+	await b.evaluate(
+		`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+	);
 }
 
 /** The phone's screen from its top to a little below the sheet's buttons. */
