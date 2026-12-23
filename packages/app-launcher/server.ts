@@ -85,7 +85,8 @@ export default defineFacet((host) => {
 	host.serve(
 		Launcher,
 		({ session }) => ({
-			list: async (ctx) => (await entries(await launcherScopes(session, ctx))).map(({ id, label }) => ({ id, label })),
+			list: async (ctx) =>
+				(await entries(await launcherScopes(session, ctx))).map(({ id, label }) => ({ id, label })),
 			launch: async ({ id }, ctx) => {
 				const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(ctx.principal!) });
 				try {

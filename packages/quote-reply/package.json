@@ -1,9 +1,31 @@
 {
-  "name": "henn1001-quote-reply",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "peerDependencies": { "@earendil-works/pi-roam": "^1.10.0", "@earendil-works/elanor-react": "^0.3.0", "react": "^19.0.0", "react-dom": "^19.0.0" },
-  "devDependencies": { "typescript": "^5.8.0", "@types/react": "^19.0.0", "@types/react-dom": "^19.0.0" },
-  "scripts": { "check": "tsc --noEmit", "test:browser": "node --test test/browser.test.mjs" }
+	"name": "henn1001-quote-reply",
+	"version": "0.1.0",
+	"description": "Append selected text from an agent answer as a Markdown quote in a conversation draft.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/henn1001/pi-roam-stuff.git",
+		"directory": "packages/quote-reply"
+	},
+	"private": true,
+	"type": "module",
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.10.0",
+		"@earendil-works/elanor-react": "^0.3.0",
+		"react": "^19.0.0",
+		"react-dom": "^19.0.0"
+	},
+	"devDependencies": {
+		"typescript": "^5.8.0",
+		"@types/react": "^19.0.0",
+		"@types/react-dom": "^19.0.0"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"test:browser": "node --test test/browser.test.mjs"
+	}
 }

@@ -1,1 +1,6 @@
-{"name":"henn1001.app-launcher","version":"0.1.0","title":"App launcher","description":"Open the session folder in a configured app on the Pi host."}
+{
+	"name": "henn1001.app-launcher",
+	"version": "0.1.0",
+	"title": "App launcher",
+	"description": "Open the session folder in a configured app on the Pi host."
+}

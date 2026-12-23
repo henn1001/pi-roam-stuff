@@ -1,5 +1,5 @@
 import { Button, Field, Stack, TextArea } from "@earendil-works/elanor-react";
-import { type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	ErrorLine,
 	RowHeading,
@@ -49,6 +49,7 @@ function Editor({ held, readOnly }: { held: SettingsHold; readOnly: boolean }) {
 	const action = useAction(held);
 	const sheet = useSheet();
 	const [settings, setSettings] = useState<SettingsView>();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Re-run only when the held capability changes.
 	useEffect(() => {
 		let active = true;
 		void action
@@ -106,7 +107,12 @@ function Editor({ held, readOnly }: { held: SettingsHold; readOnly: boolean }) {
 			</RowList>
 			{sheet.isOpen("launcher-json") ? (
 				<SheetFrame title={t("editAsJson")} onClose={sheet.close}>
-					<JsonForm settings={settings} save={(list) => edit({ list })} pending={action.pending} error={action.error} />
+					<JsonForm
+						settings={settings}
+						save={(list) => edit({ list })}
+						pending={action.pending}
+						error={action.error}
+					/>
 				</SheetFrame>
 			) : (
 				<ErrorLine text={action.error} />

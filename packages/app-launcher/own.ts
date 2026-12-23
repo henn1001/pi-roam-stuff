@@ -10,8 +10,8 @@ import {
 	opt,
 	Server,
 	SessionId,
-	str,
 	type Static,
+	str,
 	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";

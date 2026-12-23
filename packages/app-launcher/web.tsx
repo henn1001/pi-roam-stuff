@@ -13,12 +13,12 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { CommandGroup, CommandItem, useCommandMenuQuery } from "@earendil-works/pi-roam/v1/web/commands";
-import { SessionParts, sidePart, type SideCommandsProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { SessionParts, type SideCommandsProps, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
 import { messages } from "./messages.ts";
 import { Launcher, LauncherSettingsKind } from "./own.ts";
-import { LauncherSettingsPart } from "./settings-view.tsx";
 import { appLauncher } from "./plugin.ts";
+import { LauncherSettingsPart } from "./settings-view.tsx";
 
 const OpenIn: Command = { id: appLauncher.id("open-in"), title: messages.message("open"), icon: FolderIcon };
 const token = plugin("henn1001.app-launcher").sidePart<undefined>("command-host");
@@ -59,6 +59,7 @@ function Apps({ held }: { held: Extract<ReturnType<typeof useHeld<typeof Launche
 	const query = useCommandMenuQuery();
 	const { t } = useMessages(messages);
 	const [apps, setApps] = useState<{ id: string; label: string }[] | undefined>();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Re-run only when the held capability changes.
 	useEffect(() => {
 		let active = true;
 		void action

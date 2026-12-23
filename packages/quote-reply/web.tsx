@@ -1,7 +1,7 @@
 import { Button, Composer } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { ReplyIcon } from "@earendil-works/pi-roam/v1/web";
-import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -9,13 +9,25 @@ import { createPortal } from "react-dom";
 type Excerpt = { range: Range; text: string; raw: string; anchor: DOMRect; viewport: DOMRect };
 
 function sourceScroller(host: HTMLElement, conversation: string, range: Range): HTMLElement | undefined {
-	const element = (node: Node) => node instanceof Element ? node : node.parentElement;
+	const element = (node: Node) => (node instanceof Element ? node : node.parentElement);
 	const start = element(range.startContainer)?.closest("[data-transcript-markdown]");
 	const end = element(range.endContainer)?.closest("[data-transcript-markdown]");
-	if (!host.isConnected || !start || start !== end || !start.isConnected || !start.closest('[data-transcript-answer="final"]')) return;
+	if (
+		!host.isConnected ||
+		!start ||
+		start !== end ||
+		!start.isConnected ||
+		!start.closest('[data-transcript-answer="final"]')
+	)
+		return;
 	const transcript = start.closest("[data-transcript]");
 	const drop = host.closest("[data-attach-drop]");
-	if (!drop || transcript?.getAttribute("data-transcript") !== conversation || transcript.closest("[data-attach-drop]") !== drop) return;
+	if (
+		!drop ||
+		transcript?.getAttribute("data-transcript") !== conversation ||
+		transcript.closest("[data-attach-drop]") !== drop
+	)
+		return;
 	return start.closest<HTMLElement>("[data-transcript-scroller]") ?? undefined;
 }
 
@@ -41,7 +53,10 @@ function visibleText(range: Range): string {
 	let text = "";
 	const block = /^(P|DIV|LI|PRE|H[1-6]|BLOCKQUOTE)$/;
 	const visit = (node: Node) => {
-		if (node.nodeType === Node.TEXT_NODE) { text += node.textContent ?? ""; return; }
+		if (node.nodeType === Node.TEXT_NODE) {
+			text += node.textContent ?? "";
+			return;
+		}
 		if (!(node instanceof Element) && !(node instanceof DocumentFragment)) return;
 		if (node instanceof Element) {
 			if (node.matches("math, script, style, svg")) return;
@@ -50,11 +65,15 @@ function visibleText(range: Range): string {
 				if (visual) visit(visual);
 				return;
 			}
-			if (node.tagName === "BR") { text += "\n"; return; }
+			if (node.tagName === "BR") {
+				text += "\n";
+				return;
+			}
 			if (block.test(node.tagName) && text && !text.endsWith("\n\n")) text += text.endsWith("\n") ? "\n" : "\n\n";
 		}
 		for (const child of node.childNodes) visit(child);
-		if (node instanceof Element && block.test(node.tagName) && text && !text.endsWith("\n\n")) text += text.endsWith("\n") ? "\n" : "\n\n";
+		if (node instanceof Element && block.test(node.tagName) && text && !text.endsWith("\n\n"))
+			text += text.endsWith("\n") ? "\n" : "\n\n";
 	};
 	visit(fragment);
 	return text.replace(/^\n+|\n+$/g, "");
@@ -65,6 +84,7 @@ function QuoteSelection({ where }: ComposerButtonProps) {
 	const button = useRef<HTMLButtonElement>(null);
 	const [excerpt, setExcerpt] = useState<Excerpt>();
 	const actions = Composer.useActions();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Track location fields rather than the location object.
 	useEffect(() => {
 		const update = () => {
 			const element = host.current;
@@ -74,7 +94,7 @@ function QuoteSelection({ where }: ComposerButtonProps) {
 			if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) {
 				if (document.activeElement !== button.current) return setExcerpt(undefined);
 				// Keyboard focus can collapse the DOM selection. Keep the snapshot only while it is still visible.
-				return setExcerpt(previous => {
+				return setExcerpt((previous) => {
 					if (!previous) return;
 					const scroller = sourceScroller(element, conversation, previous.range);
 					const placement = scroller && visiblePlacement(scroller, previous.range);
@@ -117,27 +137,39 @@ function QuoteSelection({ where }: ComposerButtonProps) {
 
 	return (
 		<span ref={host}>
-			{excerpt && createPortal(
-				<Button
-					ref={button}
-					hierarchy="primary"
-					iconStart={<ReplyIcon />}
-					data-quote-selection=""
-					style={{ position: "fixed", zIndex: 1000, boxShadow: "var(--semantic-shadow-popup)" }}
-					onMouseDown={event => event.preventDefault()}
-					onKeyDown={event => { if (event.key === "Escape") setExcerpt(undefined); }}
-					onBlur={() => setExcerpt(undefined)}
-					onClick={() => {
-						if (!host.current || !where.conversation || !sourceScroller(host.current, where.conversation, excerpt.range) || excerpt.range.toString() !== excerpt.raw) return setExcerpt(undefined);
-						const quote = excerpt.text.split("\n").map(line => `> ${line.replace(/[\\`*_{}\[\]()#+.!|>~-]/g, "\\$&")}`).join("\n") + "\n\n";
-						if (actions.insert(quote, { at: "end", startLine: true })) actions.focus({ at: "end" });
-						setExcerpt(undefined);
-					}}
-				>
-					Quote selection
-				</Button>,
-				document.body,
-			)}
+			{excerpt &&
+				createPortal(
+					<Button
+						ref={button}
+						hierarchy="primary"
+						iconStart={<ReplyIcon />}
+						data-quote-selection=""
+						style={{ position: "fixed", zIndex: 1000, boxShadow: "var(--semantic-shadow-popup)" }}
+						onMouseDown={(event) => event.preventDefault()}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") setExcerpt(undefined);
+						}}
+						onBlur={() => setExcerpt(undefined)}
+						onClick={() => {
+							if (
+								!host.current ||
+								!where.conversation ||
+								!sourceScroller(host.current, where.conversation, excerpt.range) ||
+								excerpt.range.toString() !== excerpt.raw
+							)
+								return setExcerpt(undefined);
+							const quote = `${excerpt.text
+								.split("\n")
+								.map((line) => `> ${line.replace(/[\\`*_{}[\]()#+.!|>~-]/g, "\\$&")}`)
+								.join("\n")}\n\n`;
+							if (actions.insert(quote, { at: "end", startLine: true })) actions.focus({ at: "end" });
+							setExcerpt(undefined);
+						}}
+					>
+						Quote selection
+					</Button>,
+					document.body,
+				)}
 		</span>
 	);
 }

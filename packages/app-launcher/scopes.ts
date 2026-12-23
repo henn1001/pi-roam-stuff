@@ -10,8 +10,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { configPath, fileEntries, readSource } from "./launch.ts";
 import { SOURCE_ORDER } from "./entries.ts";
+import { configPath, fileEntries, readSource } from "./launch.ts";
 import type { SavedScope, SettingsView } from "./own.ts";
 import { SettingsStore } from "./settings-store.ts";
 

@@ -1,1 +1,7 @@
-{"name":"henn1001.quote-reply","version":"0.1.0","title":"Quote reply","description":"Quote selected answer text into a draft.","requires":["pi.transcript"]}
+{
+	"name": "henn1001.quote-reply",
+	"version": "0.1.0",
+	"title": "Quote reply",
+	"description": "Quote selected answer text into a draft.",
+	"requires": ["pi.transcript"]
+}

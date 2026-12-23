@@ -1,7 +1,21 @@
 {
-  "name": "pi-roam-stuff",
-  "private": true,
-  "type": "module",
-  "workspaces": ["packages/*"],
-  "chord": { "plugins": ["packages/*"] }
+	"name": "pi-roam-stuff",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"packages/*"
+	],
+	"chord": {
+		"plugins": [
+			"packages/*"
+		]
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.3.5",
+		"@earendil-works/pi-roam": "^1.11.0"
+	},
+	"scripts": {
+		"format": "biome check --write packages package.json biome.json",
+		"check": "npm run check --workspaces --if-present && biome check --error-on-warnings packages package.json biome.json"
+	}
 }
