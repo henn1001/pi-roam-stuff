@@ -3,18 +3,22 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { entries, launch } from "../launch.ts";
+import { entries, fileEntries, launch } from "../launch.ts";
 
 test("configuration is local, strict, and supplies a default", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "launcher-config-"));
 	try {
 		const path = join(dir, "config.json");
-		assert.equal((await entries(path))[0]?.executable, "code");
+		assert.deepEqual(await entries({ file: () => fileEntries(path) }), [
+			{ id: "vscode", label: "VS Code", executable: "code", args: ["{folder}"] },
+		]);
 		await writeFile(
 			path,
 			JSON.stringify([{ id: "editor", label: "Editor", executable: "/bin/true", args: ["{folder}"] }]),
 		);
-		assert.equal((await entries(path))[0]?.args[0], "{folder}");
+		assert.deepEqual(await entries({ file: () => fileEntries(path) }), [
+			{ id: "editor", label: "Editor", executable: "/bin/true", args: ["{folder}"] },
+		]);
 		await writeFile(
 			path,
 			JSON.stringify([
@@ -22,9 +26,9 @@ test("configuration is local, strict, and supplies a default", async () => {
 				{ id: "a", label: "B", executable: "y", args: [] },
 			]),
 		);
-		await assert.rejects(entries(path), /Invalid/);
+		await assert.rejects(entries({ file: () => fileEntries(path) }), /Invalid/);
 		await writeFile(path, "not json");
-		await assert.rejects(entries(path));
+		await assert.rejects(entries({ file: () => fileEntries(path) }));
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
@@ -80,4 +84,39 @@ test("no display is refused before spawning", async () => {
 		if (display !== undefined) process.env.DISPLAY = display;
 		if (wayland !== undefined) process.env.WAYLAND_DISPLAY = wayland;
 	}
+});
+
+test("the file replaces the saved list until removed; read and parse errors do not fall back", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "launcher-config-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const path = join(dir, "config.json");
+	const saved = [{ id: "saved", label: "Saved", executable: "saved", args: [] }];
+	const file = [{ id: "file", label: "File", executable: "file", args: [] }];
+	assert.deepEqual(await entries({ file: () => fileEntries(path), global: saved }), saved);
+	assert.deepEqual(await entries({ file: () => fileEntries(path), global: [] }), []);
+	await writeFile(path, JSON.stringify(file));
+	const neverRead = async () => {
+		throw new Error("must not read the file");
+	};
+	assert.deepEqual(await entries({ session: [], project: saved, file: neverRead }), []);
+	assert.deepEqual(await entries({ project: saved, file: neverRead }), saved);
+	assert.deepEqual(await entries({ file: () => fileEntries(path) }), file);
+	await writeFile(path, "[]");
+	assert.deepEqual(await entries({ file: () => fileEntries(path) }), []);
+	await writeFile(path, "not JSON");
+	await assert.rejects(entries({ file: () => fileEntries(path) }), SyntaxError);
+	await rm(path);
+	assert.deepEqual(await entries({ file: () => fileEntries(path), global: saved }), saved);
+	await assert.rejects(
+		entries({ file: () => fileEntries(path), global: [...saved, ...saved] }),
+		/Invalid app launcher entry/,
+	);
+	for (const entry of [
+		{ ...saved[0]!, executable: "bad\0command" },
+		{ ...saved[0]!, args: ["bad\0arg"] },
+	]) {
+		await assert.rejects(entries({ file: () => fileEntries(path), global: [entry] }), /Invalid app launcher entry/);
+	}
+	await mkdir(path);
+	await assert.rejects(entries({ file: () => fileEntries(path) }), { code: "EISDIR" });
 });

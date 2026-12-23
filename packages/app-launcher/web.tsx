@@ -6,6 +6,7 @@ import {
 	ErrorLine,
 	FolderIcon,
 	plugin,
+	thingPage,
 	useAction,
 	useCommand,
 	useHeld,
@@ -15,13 +16,22 @@ import { CommandGroup, CommandItem, useCommandMenuQuery } from "@earendil-works/
 import { SessionParts, sidePart, type SideCommandsProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
 import { messages } from "./messages.ts";
-import { Launcher } from "./own.ts";
+import { Launcher, LauncherSettingsKind } from "./own.ts";
+import { LauncherSettingsPart } from "./settings-view.tsx";
 import { appLauncher } from "./plugin.ts";
 
 const OpenIn: Command = { id: appLauncher.id("open-in"), title: messages.message("open"), icon: FolderIcon };
 const token = plugin("henn1001.app-launcher").sidePart<undefined>("command-host");
 
 export default defineFacet((_host, self) => {
+	thingPage(self, LauncherSettingsKind, {
+		title: messages.message("settings"),
+		icon: FolderIcon,
+		configuration: true,
+		face: { manage: [] },
+		views: [],
+		settings: { component: LauncherSettingsPart },
+	});
 	command(self, OpenIn);
 	self.contribute(Translations, messages.translations);
 	self.contribute(SessionParts, [

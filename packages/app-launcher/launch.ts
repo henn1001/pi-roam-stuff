@@ -2,46 +2,43 @@ import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { DEFAULT, type Entry, SOURCE_ORDER, validateEntries } from "./entries.ts";
 
-/** An owner-trusted executable and literal arguments. `{folder}` occupies one entire argument. */
-export type Entry = { id: string; label: string; executable: string; args: string[] };
+export function configPath(): string {
+	return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "pi", "app-launcher.json");
+}
 
-const DEFAULT: Entry[] = [{ id: "vscode", label: "VS Code", executable: "code", args: ["{folder}"] }];
-
-/** Reads only host configuration, never a project or a client-supplied command. */
-export async function entries(
-	path = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "pi", "app-launcher.json"),
-): Promise<Entry[]> {
+/** Reads the host file; only absence permits a lower-priority source. */
+export async function fileEntries(path = configPath()): Promise<Entry[] | null> {
 	let raw: string;
 	try {
 		raw = await readFile(path, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
 	}
-	const value: unknown = JSON.parse(raw);
-	if (!Array.isArray(value)) throw new Error("App launcher configuration must be an array");
-	const ids = new Set<string>();
-	return value.map((item: unknown) => {
-		if (item === null || typeof item !== "object") throw new Error("Invalid app launcher entry");
-		const e = item as Record<string, unknown>;
-		if (
-			typeof e.id !== "string" ||
-			!/^[a-zA-Z0-9_-]+$/.test(e.id) ||
-			ids.has(e.id) ||
-			typeof e.label !== "string" ||
-			!e.label.trim() ||
-			typeof e.executable !== "string" ||
-			!e.executable ||
-			e.executable.includes("\0") ||
-			!Array.isArray(e.args) ||
-			!e.args.every((x: unknown) => typeof x === "string" && !x.includes("\0"))
-		) {
-			throw new Error("Invalid app launcher entry");
-		}
-		ids.add(e.id);
-		return { id: e.id, label: e.label, executable: e.executable, args: e.args as string[] };
-	});
+	return validateEntries(JSON.parse(raw));
+}
+
+/** Reads one source: undefined means the source is out of scope; null means there is no list. */
+export type Sources = {
+	session?: Entry[] | null;
+	project?: Entry[] | null;
+	file: () => Promise<Entry[] | null>;
+	global?: Entry[] | null;
+};
+
+export function readSource(sources: Sources, source: (typeof SOURCE_ORDER)[number]) {
+	return source === "default" ? DEFAULT : source === "file" ? sources.file() : sources[source];
+}
+
+/** Resolves the first available list without consulting lower-priority sources. */
+export async function entries(sources: Sources): Promise<Entry[]> {
+	for (const source of SOURCE_ORDER) {
+		const list = await readSource(sources, source);
+		if (list != null) return validateEntries(list);
+	}
+	throw new Error("Missing built-in launcher list");
 }
 
 /** Starts the trusted entry in the exact session folder; success means only that the process spawned. */
