@@ -2,7 +2,7 @@ import { appLauncher } from "./plugin.ts";
 
 export const messages = appLauncher.messages({
 	en: {
-		open: "Open in…",
+		open: "Launch…",
 		apps: "Open on the Pi host",
 		loading: "Loading applications…",
 		settings: "App launcher",

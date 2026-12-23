@@ -1,6 +1,6 @@
 # App launcher
 
-Open a session's folder in a configured application on the **Pi host**. In the session, choose **Open in…** from Ctrl+K, then an application. From inside a Pi terminal, use Ctrl+Shift+K to open the command menu.
+Open a session's folder in a configured application on the **Pi host**. In the session, choose **Launch…** from Ctrl+K, then an application. From inside a Pi terminal, use Ctrl+Shift+K to open the command menu.
 
 This first version supports Linux and the Pi owner's own launches. The session must work on This device with an existing absolute folder. The launcher uses that exact folder, including a worktree or subfolder; it does not switch to the project or repository root.
 

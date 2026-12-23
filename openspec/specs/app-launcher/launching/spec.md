@@ -7,7 +7,7 @@ Let the Pi owner open a session's local working folder in a configured applicati
 ## Requirements
 
 ### Requirement: Application picker
-The session command menu SHALL offer an Open in… picker listing the configured application labels and allow selection by label.
+The session command menu SHALL offer a Launch… picker listing the configured application labels and allow selection by label.
 
 #### Scenario: Configured application selected
 - **WHEN** the owner selects an application in the picker
