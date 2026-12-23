@@ -190,7 +190,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		);
 		assert.equal(created?.paused, true);
 		assert.deepEqual(
-			created?.workflow?.actions.map((action) => action.prompt),
+			created?.workflow?.actions.map((action) => (action.kind === "prompt" ? action.prompt : undefined)),
 			["Draft a status update.", "Check the release checklist."],
 		);
 		assert.equal(created?.workflow?.trigger.kind, "cron");

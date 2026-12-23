@@ -75,6 +75,7 @@ function SessionWorkflows({ session, sessionName }: { readonly session: SessionI
 							</button>
 							<div className={styles.hint}>
 								{status}
+								{row.commandProgress && ` · ${row.commandProgress}`}
 								{row.outcome && ` · Last outcome: ${row.outcome}`}
 								{row.message && ` · ${row.message}`}
 							</div>

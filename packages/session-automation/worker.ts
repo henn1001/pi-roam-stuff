@@ -5,12 +5,16 @@
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
+import { serveCommandWorker } from "./command-worker.ts";
+import { contributeCompact } from "./compact-worker.ts";
 import { AUTOMATION_SWITCHES, AutomationToolsKind } from "./contract.ts";
 import { servePromptWorker } from "./prompt-worker.ts";
 import { AUTOMATION_DESCRIPTION, AUTOMATION_INSTRUCTIONS, automationTools } from "./tools.ts";
 
 export default defineFacet((host, self) => {
 	servePromptWorker(host);
+	serveCommandWorker(host);
+	contributeCompact(host);
 	switchedTools(self, AutomationToolsKind, automationTools());
 	switchesTools(self, AutomationToolsKind, {
 		description: AUTOMATION_DESCRIPTION,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	sessionOf,
@@ -17,11 +17,12 @@ import { Inspect } from "../../../test-fixtures/context-reset-inspect/own.ts";
 import { ContextReset } from "../own.ts";
 import { DEFAULT_NOTE, ResetSettings } from "../settings.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const INSPECT = fileURLToPath(new URL("../../../test-fixtures/context-reset-inspect/", import.meta.url));
+import { resetSource } from "./source.ts";
 
-test("reset note inherits global, project and session settings", { timeout: 120000 }, async () => {
-	const server = await testServer({ plugins: [ROOT, INSPECT], idleMs: 30000 }, context);
+test("reset note inherits global, project and session settings", { timeout: 120000 }, async (t) => {
+	const root = await resetSource();
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const server = await testServer({ plugins: [root], idleMs: 30000 }, context);
 	try {
 		const who = await owner(server, context);
 		const client = await server.client(who, context);

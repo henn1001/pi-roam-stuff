@@ -211,7 +211,7 @@ function AutomationRow({
 				</span>
 				<div className={styles.hint}>
 					{workflow !== undefined
-						? outcomeLabel(row.outcome)
+						? (row.commandProgress ?? outcomeLabel(row.outcome))
 						: row.lastError
 							? "Last run: Failed"
 							: row.lastAt

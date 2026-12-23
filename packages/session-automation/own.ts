@@ -46,6 +46,7 @@ export const ScheduleRow = obj({
 	workflow: opt(WorkflowDefinition),
 	outcome: opt(WorkflowOutcome),
 	inFlight: opt(bool()),
+	commandProgress: opt(str()),
 });
 
 /** A schedule as the store keeps it (see `ScheduleRow`). */

@@ -55,13 +55,18 @@ export function ScheduleSheet({
 					<KeyValue.Value style={{ whiteSpace: "pre-wrap" }}>
 						{row.workflow === undefined
 							? row.prompt
-							: row.workflow.actions.map(({ prompt }, index) => `${index + 1}. ${prompt}`).join("\n")}
+							: row.workflow.actions
+									.map(
+										(action, index) =>
+											`${index + 1}. ${action.kind === "prompt" ? action.prompt : action.command.id}`,
+									)
+									.join("\n")}
 					</KeyValue.Value>
 					{row.workflow !== undefined ? (
 						<>
 							<KeyValue.Key>Status</KeyValue.Key>
 							<KeyValue.Value>
-								{workflowState(row.workflow.trigger, { ...row, enabled: !row.paused })}
+								{row.commandProgress ?? workflowState(row.workflow.trigger, { ...row, enabled: !row.paused })}
 							</KeyValue.Value>
 							<KeyValue.Key>Last outcome</KeyValue.Key>
 							<KeyValue.Value>{row.outcome ?? "Not run"}</KeyValue.Value>

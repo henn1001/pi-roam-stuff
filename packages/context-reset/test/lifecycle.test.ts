@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
 import { ControlPlugins } from "@earendil-works/pi-roam/v1/control";
 import { owner, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 
 // A non-required plugin root permits switches; the test server's home and data remain temporary.
-const PACKAGES = fileURLToPath(new URL("../../", import.meta.url));
+import { resetSource } from "./source.ts";
+
 const NAME = "henn1001.context-reset";
 
-test("discovers Context reset and switches it off and on", { timeout: 120000 }, async () => {
-	const server = await testServer({ sharedRoot: PACKAGES }, context);
+test("discovers Context reset and switches it off and on", { timeout: 120000 }, async (t) => {
+	const root = await resetSource();
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const server = await testServer({ sharedRoot: root }, context);
 	try {
 		const client = await server.client(await owner(server, context), context);
 		await client.root(
@@ -18,8 +21,8 @@ test("discovers Context reset and switches it off and on", { timeout: 120000 }, 
 				const control = await ctx.get(ControlPlugins, {});
 				const rows = await until(control.plugins, () => true, ctx);
 				const row = rows!.rows.find((item) => item.manifest?.name === NAME);
-				assert.equal(row?.plugin, "context-reset");
-				assert.equal(row?.root, PACKAGES.replace(/\/$/, ""));
+				assert.equal(row?.plugin, "packages/context-reset");
+				assert.equal(row?.root, root);
 				assert.equal(row?.manifest?.title, "Context reset");
 				assert.equal(row?.state.kind, "loaded");
 				const off = await control.switch({ plugins: [NAME], on: false }, ctx);

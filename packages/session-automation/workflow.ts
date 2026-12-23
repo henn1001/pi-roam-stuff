@@ -18,6 +18,7 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { CommandDescription, CommandReceipt, CommandSelection } from "./command-contract.ts";
 import { automationPlugin } from "./plugin.ts";
 
 /** Shared limits for both settings workflows and the original schedule tools. */
@@ -39,15 +40,17 @@ export const WorkflowTrigger = union([
 export type WorkflowTrigger = Static<typeof WorkflowTrigger>;
 
 /** The current action vocabulary. Keep the tag in storage and in occurrence snapshots. */
-export const WorkflowAction = obj({ kind: lit("prompt"), prompt: str({ min: 1, max: PROMPT_MAX }) });
+const PromptAction = obj({ kind: lit("prompt"), prompt: str({ min: 1, max: PROMPT_MAX }) });
+export const WorkflowAction = union([PromptAction, obj({ kind: lit("command"), command: CommandSelection })]);
 export type WorkflowAction = Static<typeof WorkflowAction>;
 
 /** Session comes from the admitted settings object, never from the definition. */
-export const WorkflowDefinition = obj({
+const definitionFields = {
 	name: str({ min: 1, max: NAME_MAX }),
 	trigger: WorkflowTrigger,
-	actions: arr(WorkflowAction, { min: 1 }),
-});
+};
+export const PromptWorkflowV1 = obj({ ...definitionFields, actions: arr(PromptAction, { min: 1 }) });
+export const WorkflowDefinition = obj({ ...definitionFields, actions: arr(WorkflowAction, { min: 1 }) });
 export type WorkflowDefinition = Static<typeof WorkflowDefinition>;
 
 /** A definition saved for an existing session. The session itself is fixed by the settings reference. */
@@ -59,6 +62,7 @@ export const SavedWorkflow = obj({
 	inFlight: bool(),
 	outcome: opt(WorkflowOutcome),
 	message: str(),
+	commandProgress: opt(str()),
 });
 export type SavedWorkflow = Static<typeof SavedWorkflow>;
 
@@ -70,11 +74,15 @@ export const WorkflowSettings = automationPlugin.remote("settings", {
 	admission: obj({}),
 	methods: {
 		list: method(obj({}), arr(SavedWorkflow)),
-		save: method(obj({ schedule: opt(ScheduleId), definition: WorkflowDefinition }), SavedWorkflow),
+		commands: method(obj({}), arr(CommandDescription)),
+		save: method(
+			obj({ schedule: opt(ScheduleId), definition: WorkflowDefinition, confirmed: opt(bool()) }),
+			SavedWorkflow,
+		),
 		enable: method(obj({ schedule: ScheduleId, enabled: bool() }), SavedWorkflow),
 		remove: method(obj({ schedule: ScheduleId }), nul()),
 	},
-	ticks: { configure: { gives: ["list", "save", "enable", "remove"] } },
+	ticks: { configure: { gives: ["list", "commands", "save", "enable", "remove"] } },
 });
 
 /** Server-only access to the occurrence's session worker. Each send names its pinned conversation and request. */
@@ -98,15 +106,25 @@ export const PromptWorker = automationPlugin.remote("prompt-worker", {
 });
 
 /** Pinned occurrence and its last committed dispatch state. The workflow can be edited without changing this list. */
-export const Occurrence = obj({
+const occurrenceFields = {
 	id: str(),
 	name: str(),
 	conversation: ConversationKey,
 	slot: int(),
+};
+const occurrenceProgress = { index: int({ min: 0 }), state: oneOf("claimed", "dispatching", "sent") };
+const PromptReceipt = int({ min: 1 });
+export const PromptOccurrenceV1 = obj({
+	...occurrenceFields,
+	actions: arr(PromptAction, { min: 1 }),
+	...occurrenceProgress,
+	receipt: opt(PromptReceipt),
+});
+export const Occurrence = obj({
+	...occurrenceFields,
 	actions: arr(WorkflowAction, { min: 1 }),
-	index: int({ min: 0 }),
-	state: oneOf("claimed", "dispatching", "sent"),
-	receipt: opt(int({ min: 1 })),
+	...occurrenceProgress,
+	receipt: opt(union([PromptReceipt, CommandReceipt])),
 });
 export type Occurrence = Static<typeof Occurrence>;
 

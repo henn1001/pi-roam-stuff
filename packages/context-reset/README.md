@@ -43,3 +43,9 @@ CHROMIUM_BIN=/path/to/chromium node --test packages/context-reset/test/browser.t
 ```
 
 The browser suite is skipped if `CHROMIUM_BIN` is not set. Tests use temporary Pi servers and a faux model.
+
+## Scheduled reset
+
+When Session Automation is enabled, choose **Run command → Reset context** in a workflow. Confirm unattended reset when you add the action. It resets the workflow's pinned main conversation using the effective message above. The next workflow action waits for the reset write to be placed. No browser is required, and the transcript is kept. Disabling Context Reset makes its scheduled action unavailable but does not withdraw writes already accepted.
+
+With Session Automation disabled, Pi Roam can log `registry_undeclared` for the optional adapter. This does not affect interactive reset.

@@ -35,12 +35,20 @@ import {
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { type CommandSelection, CommandWorker } from "./command-contract.ts";
 import { AutomationStore, type Scope } from "./own.server.ts";
 import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
 import { type RunKind, runSchedule } from "./runs.ts";
 import { afterRun, isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
-import { Occurrence, type SavedWorkflow, WorkflowDefinition, WorkflowOutcome } from "./workflow.ts";
+import {
+	Occurrence,
+	PromptOccurrenceV1,
+	PromptWorkflowV1,
+	type SavedWorkflow,
+	WorkflowDefinition,
+	WorkflowOutcome,
+} from "./workflow.ts";
 import { runWorkflow } from "./workflow-runner.ts";
 import { firstWorkflowSlot, followingWorkflowSlot, idleRemaining } from "./workflow-time.ts";
 
@@ -68,17 +76,31 @@ const ScheduleV1 = automationPlugin.table("schedules", {
 });
 
 /** Configured workflows share the reference schedule index; tool schedules have no definition. */
-const Schedules = evolveTable(ScheduleV1, (table) =>
+const SchedulesV2 = evolveTable(ScheduleV1, (table) =>
 	table
-		.add("workflow", opt(json(WorkflowDefinition, { version: 1 })))
-		.add("occurrence", opt(json(Occurrence, { version: 1 })))
+		.add("workflow", opt(json(PromptWorkflowV1, { version: 1 })))
+		.add("occurrence", opt(json(PromptOccurrenceV1, { version: 1 })))
 		.add("outcome", opt(json(WorkflowOutcome, { version: 1 })))
 		.add("idleSince", opt(EpochMsSchema))
 		.add("inFlight", bool({ default: false }))
 		.index("by_flight", ["inFlight", "nextAt"]),
 );
 
-const asWorkflow = (row: ScheduleRow & { readonly workflow?: WorkflowDefinition }): SavedWorkflow => {
+// Version 1 prompt values and numeric receipts are already valid in version 2.
+const Schedules = evolveTable(SchedulesV2, (table) =>
+	table
+		.json("workflow", json(WorkflowDefinition, { version: 2, migrate: (old) => old as WorkflowDefinition }))
+		.json("occurrence", json(Occurrence, { version: 2, migrate: (old) => old as Occurrence })),
+);
+
+function commandProgress(occurrence: Occurrence | undefined): string | undefined {
+	const step = occurrence?.actions[occurrence.index];
+	if (occurrence === undefined || step?.kind !== "command") return undefined;
+	const status = occurrence.state === "sent" ? "waiting for effect" : "dispatching";
+	return `Command ${occurrence.index + 1}/${occurrence.actions.length} (${step.command.id}): ${status}`;
+}
+
+const asWorkflow = (row: ScheduleRow & { readonly occurrence?: Occurrence }): SavedWorkflow => {
 	if (row.workflow === undefined) throw noSchedule(row.schedule);
 	return {
 		schedule: row.schedule,
@@ -88,6 +110,7 @@ const asWorkflow = (row: ScheduleRow & { readonly workflow?: WorkflowDefinition 
 		inFlight: row.inFlight ?? false,
 		outcome: row.outcome,
 		message: row.lastError,
+		commandProgress: commandProgress(row.occurrence),
 	};
 };
 
@@ -191,6 +214,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					? runSchedule(row, kind, { runtime: runtime.value, ran }, ctx)
 					: runWorkflow(
 							row.session,
+							row.occurrence?.conversation,
 							runtime.value,
 							{
 								ready: async (evidence) => {
@@ -374,7 +398,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 
 		return {
-			all: self.derive([all], ([rows]) => ({ rows: rows.slice(0, OVERVIEW_MAX), more: rows.length > OVERVIEW_MAX })),
+			all: self.derive([all], ([rows]) => ({
+				rows: rows.slice(0, OVERVIEW_MAX).map(({ occurrence, ...row }) => {
+					const progress = commandProgress(occurrence);
+					return progress === undefined ? row : { ...row, commandProgress: progress };
+				}),
+				more: rows.length > OVERVIEW_MAX,
+			})),
 			make: ({ session, name, prompt, every, first, soonest }, ctx) =>
 				self.tx(async (tx) => {
 					if (every === ONCE) soonEnough(first, soonest);
@@ -406,10 +436,54 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
 					return items.filter((row) => row.workflow !== undefined).map(asWorkflow);
 				}, ctx),
-			saveWorkflow: ({ session, schedule, definition }, ctx) =>
-				self.tx(async (tx) => {
-					if (schedule !== undefined) {
-						const row = await configured(tx, schedule, session);
+			commands: ({ session }, ctx) =>
+				runtime.value.host.root(async (root) => (await root.get(CommandWorker, { session })).list({}, root), ctx),
+			saveWorkflow: async ({ session, schedule, definition, confirmed }, ctx) => {
+				const commands = definition.actions.flatMap((action) =>
+					action.kind === "command" ? [action.command] : [],
+				);
+				const checks =
+					commands.length === 0
+						? []
+						: await runtime.value.host.root(async (root) => {
+								const worker = await root.get(CommandWorker, { session });
+								const available = await worker.list({}, root);
+								return Promise.all(
+									commands.map(async (command) => {
+										const description = available.find(
+											({ id, version }) => id === command.id && version === command.version,
+										);
+										return {
+											command,
+											description,
+											valid: description !== undefined && (await worker.validate(command, root)),
+										};
+									}),
+								);
+							}, ctx);
+				return self.tx(async (tx) => {
+					const prior = schedule === undefined ? undefined : await configured(tx, schedule, session);
+					const previous =
+						prior?.workflow?.actions.flatMap((action) => (action.kind === "command" ? [action.command] : [])) ??
+						[];
+					for (const { command, description, valid } of checks) {
+						const index = previous.findIndex(
+							(other: CommandSelection) =>
+								other.id === command.id &&
+								other.version === command.version &&
+								other.argument === command.argument,
+						);
+						if (index >= 0) previous.splice(index, 1);
+						if (description === undefined) {
+							if (index < 0) throw invalid("args", `automation: command is unavailable: ${command.id}`);
+							continue; // An unchanged action can be kept or moved while its provider is disabled.
+						}
+						if (!valid) throw invalid("args", `automation: invalid arguments for ${description.label}`);
+						if (index < 0 && description.confirm !== undefined && !confirmed)
+							throw invalid("args", `automation: confirm unattended ${description.label} before saving`);
+					}
+					if (schedule !== undefined && prior !== undefined) {
+						const row = prior;
 						const triggerChanged = JSON.stringify(row.workflow!.trigger) !== JSON.stringify(definition.trigger);
 						const nextAt = epochOf(
 							definition.trigger.kind === "idle"
@@ -455,7 +529,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					};
 					tx.put(schedules, row);
 					return asWorkflow(row);
-				}, ctx),
+				}, ctx);
+			},
 			enableWorkflow: ({ session, schedule, enabled }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await configured(tx, schedule, session);

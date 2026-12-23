@@ -16,6 +16,7 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
+import { CommandDescription } from "./command-contract.ts";
 import { Overview, ScheduleId, ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
 import { SavedWorkflow, WorkflowDefinition } from "./workflow.ts";
@@ -52,8 +53,9 @@ export const AutomationStore = automationPlugin.local("store", {
 			ScheduleRow,
 		),
 		workflows: method(obj({ session: SessionId }), arr(SavedWorkflow)),
+		commands: method(obj({ session: SessionId }), arr(CommandDescription)),
 		saveWorkflow: method(
-			obj({ session: SessionId, schedule: opt(ScheduleId), definition: WorkflowDefinition }),
+			obj({ session: SessionId, schedule: opt(ScheduleId), definition: WorkflowDefinition, confirmed: opt(bool()) }),
 			SavedWorkflow,
 		),
 		enableWorkflow: method(obj({ session: SessionId, schedule: ScheduleId, enabled: bool() }), SavedWorkflow),

@@ -11,6 +11,7 @@ export function serveWorkflowSettings(host: FacetHost<PiRoamPrincipal>): void {
 			const store = self.get(AutomationStore, {});
 			return {
 				list: (_, ctx) => store.workflows({ session }, ctx),
+				commands: (_, ctx) => store.commands({ session }, ctx),
 				save: (input, ctx) => store.saveWorkflow({ ...input, session }, ctx),
 				enable: (input, ctx) => store.enableWorkflow({ ...input, session }, ctx),
 				remove: (input, ctx) => store.removeWorkflow({ ...input, session }, ctx),

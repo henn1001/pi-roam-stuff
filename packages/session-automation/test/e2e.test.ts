@@ -6,8 +6,8 @@
 // case.
 
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
+import { CommandWorker } from "../command-contract.ts";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
 import { PromptWorker, type WorkflowDefinition, WorkflowSettings } from "../workflow.ts";
 import { Gate } from "./fixtures/gate/contract.ts";
@@ -59,8 +60,9 @@ const MINUTE = 60_000;
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's
  * built-in plugins under its `node_modules` would lie inside it.
  */
-async function pluginCopy(): Promise<string> {
-	const copy = await mkdtemp(join(tmpdir(), "automation-plugin-"));
+async function pluginCopy(root?: string): Promise<string> {
+	const copy = root === undefined ? await mkdtemp(join(tmpdir(), "automation-plugin-")) : join(root, "automation");
+	await mkdir(copy, { recursive: true });
 	for (const name of await readdir(ROOT))
 		if (/\.(ts|tsx|json|md)$/.test(name) && name !== "package-lock.json")
 			await cp(join(ROOT, name), join(copy, name));
@@ -86,6 +88,7 @@ let t: TestServer;
 let owner: PagePerson;
 let pi: WorkspaceId;
 let plugin: string;
+let commandRoot: string | undefined;
 
 /** Runs `fn` as `who`, over a link signed in as them. */
 async function as<T>(who: PagePerson, fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
@@ -181,10 +184,27 @@ function overview(test: (rows: readonly ScheduleRow[]) => boolean, what: string)
 }
 
 beforeEach(async (test) => {
-	plugin = await pluginCopy();
+	if (test.name.startsWith("commands:")) {
+		commandRoot = await mkdtemp(join(homedir(), ".automation-commands-"));
+		await writeFile(
+			join(commandRoot, "package.json"),
+			JSON.stringify({
+				chord: { plugins: ["automation", "test/fixtures/commands"] },
+			}),
+		);
+	}
+	plugin = await pluginCopy(commandRoot);
+	if (commandRoot !== undefined) {
+		await cp(join(ROOT, "test/fixtures/commands"), join(commandRoot, "test/fixtures/commands"), { recursive: true });
+		await writeFile(join(commandRoot, "command-contract.ts"), 'export * from "./automation/command-contract.ts";');
+	}
 	const gated = test.name.startsWith("gated:") ? [join(ROOT, "test/fixtures/gate")] : [];
 	t = await testServer(
-		{ plugins: [plugin, TEST_MODEL_PROVIDER, ...gated], idleMs: gated.length ? 30_000 : undefined },
+		{
+			plugins: [...(commandRoot === undefined ? [plugin] : []), TEST_MODEL_PROVIDER, ...gated],
+			sharedRoot: commandRoot,
+			idleMs: gated.length ? 30_000 : undefined,
+		},
 		context,
 	);
 	owner = await machineOwner(t, context);
@@ -194,7 +214,8 @@ beforeEach(async (test) => {
 afterEach(async () => {
 	delete process.env.AUTOMATION_ONCE_LEAD_MS;
 	await t?.close(context);
-	if (plugin !== undefined) await rm(plugin, { recursive: true, force: true });
+	if (plugin !== undefined) await rm(commandRoot ?? plugin, { recursive: true, force: true });
+	commandRoot = undefined;
 });
 
 it("runs a schedule the agent made: its task reaches the session as the plugin's input, then its next slot", async () => {
@@ -383,7 +404,9 @@ it("stores reordered workflow prompts within a Configure-gated session", async (
 			ctx,
 		);
 		assert.deepEqual(
-			(await settings.list({}, ctx))[0]?.definition.actions.map(({ prompt }) => prompt),
+			(await settings.list({}, ctx))[0]?.definition.actions.map((action) =>
+				action.kind === "prompt" ? action.prompt : undefined,
+			),
 			["B", "A"],
 		);
 		assert.equal((await settings.enable({ schedule: made.schedule, enabled: true }, ctx)).enabled, true);
@@ -403,7 +426,9 @@ it("stores reordered workflow prompts within a Configure-gated session", async (
 	await as(owner, async (ctx) => {
 		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
 		assert.deepEqual(
-			(await settings.list({}, ctx))[0]?.definition.actions.map(({ prompt }) => prompt),
+			(await settings.list({}, ctx))[0]?.definition.actions.map((action) =>
+				action.kind === "prompt" ? action.prompt : undefined,
+			),
 			["B", "A"],
 		);
 		await settings.remove({ schedule }, ctx);
@@ -719,4 +744,80 @@ it("runs one overdue cron prompt and advances to a future slot", async (test) =>
 	const [row] = await overview((rows) => rows[0]?.outcome === "success", "the cron catch-up occurrence");
 	assert.equal(row?.runs, 1);
 	assert.ok(row!.nextAt > fixed);
+});
+
+it("commands: discovers another plugin's adapter and admits only the server", async () => {
+	await sessionsAnswer([]);
+	const session = await newSession("Command registry");
+	await t.host.root(
+		async (ctx) => {
+			const conversation = (await (await ctx.get(PromptWorker, { session })).main({}, ctx))!;
+			const worker = await ctx.get(CommandWorker, { session });
+			const id = "henn1001.workflow-test-commands.check";
+			const command = { id, version: 1, argument: "apply" };
+			assert.ok((await worker.list({}, ctx)).some((item) => item.id === id && item.version === 1));
+			assert.equal(await worker.validate(command, ctx), true);
+			assert.equal(await worker.validate({ ...command, argument: "wrong" }, ctx), false);
+			assert.equal(
+				await worker.dispatch({ conversation, command: { ...command, argument: "wrong" } }, ctx),
+				"failed",
+			);
+			assert.equal(await worker.dispatch({ conversation, command: { ...command, version: 2 } }, ctx), "unavailable");
+			const receipt = { kind: "command", id, version: 1, reference: 42 } as const;
+			assert.deepEqual(await worker.dispatch({ conversation, command }, ctx), receipt);
+			assert.equal(await worker.reconcile({ conversation, receipt }, ctx), "applied");
+			assert.equal(await worker.reconcile({ conversation, receipt: { ...receipt, reference: 43 } }, ctx), "unknown");
+			const direct = async (call: Ctx<PiRoamPrincipal>) => {
+				const worker = await call.get(CommandWorker, { session });
+				await worker.dispatch({ conversation, command }, call);
+			};
+			await assert.rejects(as(owner, direct), /server only|denied|worker reaches no other session/);
+			await assert.rejects(
+				t.host.root(direct, ctx, { principal: { kind: "worker", session } }),
+				/server only|denied|worker reaches no other session/,
+			);
+		},
+		within("command registry and admission", context),
+	);
+});
+
+it("reconciles an empty compaction and a real summary", async () => {
+	await sessionsAnswer(["First answer", "Second answer", "The compacted summary"]);
+	const session = await newSession("Scheduled compaction");
+	const compact = () =>
+		t.host.root(
+			async (ctx) => {
+				const conversation = (await (await ctx.get(PromptWorker, { session })).main({}, ctx))!;
+				const worker = await ctx.get(CommandWorker, { session });
+				const receipt = await worker.dispatch(
+					{
+						conversation,
+						command: {
+							id: "henn1001.session-automation.compact",
+							version: 1,
+							argument: "Keep the first answer",
+						},
+					},
+					ctx,
+				);
+				assert.equal(typeof receipt, "object");
+				if (typeof receipt !== "object") throw new Error(receipt);
+				for (;;) {
+					const result = await worker.reconcile({ conversation, receipt }, ctx);
+					if (result !== "pending") return result;
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+			},
+			within("compaction outcome", context),
+		);
+	assert.equal(await compact(), "noop");
+	await say(session, "First question");
+	await entriesOf(session, (entries) => entries.at(-1)?.kind === "pi.assistant", "first answer");
+	await say(session, "context ".repeat(25_000));
+	await entriesOf(
+		session,
+		(entries) => entries.filter(({ kind }) => kind === "pi.assistant").length >= 2,
+		"second answer",
+	);
+	assert.equal(await compact(), "applied");
 });

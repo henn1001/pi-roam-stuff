@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx, sessionOf, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
@@ -18,16 +18,18 @@ import { Inspect } from "../../../test-fixtures/context-reset-inspect/own.ts";
 import { ContextReset } from "../own.ts";
 import { ResetSettings } from "../settings.ts";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const inspect = fileURLToPath(new URL("../../../test-fixtures/context-reset-inspect/", import.meta.url));
+import { resetSource } from "./source.ts";
+
 const skip = !process.env.CHROMIUM_BIN ? "Set CHROMIUM_BIN to run isolated browser tests" : false;
+const root = skip ? undefined : await resetSource();
+if (root) test.after(() => rm(root, { recursive: true, force: true }));
 
 for (const [label, viewport] of [
 	["desktop", DESKTOP],
 	["phone", PHONE],
 ])
 	test(`${label}: main command does not target main from a subagent pane`, { skip, timeout: 60000 }, async () => {
-		const page = await openPage({ plugins: [root, inspect, TEST_MODEL_PROVIDER], as: owner, viewport }, ctx);
+		const page = await openPage({ plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport }, ctx);
 		const b = page.browser;
 		try {
 			const who = await owner(page.server, ctx);
@@ -190,7 +192,7 @@ for (const [label, viewport] of [
 	});
 
 test("busy feed removes the main command", { skip, timeout: 60000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);
@@ -332,7 +334,7 @@ test("busy feed removes the main command", { skip, timeout: 60000 }, async () =>
 });
 
 test("a reset racing a send reports pending without retry", { skip, timeout: 60000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	let hold;
 	try {
@@ -410,7 +412,7 @@ test("a reset racing a send reports pending without retry", { skip, timeout: 600
 });
 
 test("reset preserves history but cuts the next model context", { skip, timeout: 90000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);
@@ -508,7 +510,7 @@ test("reset preserves history but cuts the next model context", { skip, timeout:
 });
 
 test("an idle reset can start a kept queued input", { skip, timeout: 90000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root, TEST_MODEL_PROVIDER], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);
@@ -594,7 +596,7 @@ test("an idle reset can start a kept queued input", { skip, timeout: 90000 }, as
 });
 
 test("global Settings edits the note used by a reset", { skip, timeout: 60000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);
@@ -681,7 +683,7 @@ test("global Settings edits the note used by a reset", { skip, timeout: 60000 },
 });
 
 test("session Settings creates an inherited-note override", { skip, timeout: 60000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);
@@ -782,7 +784,7 @@ test("session Settings creates an inherited-note override", { skip, timeout: 600
 });
 
 test("project Settings creates an override inherited by its session", { skip, timeout: 60000 }, async () => {
-	const page = await openPage({ plugins: [root, inspect], as: owner, viewport: DESKTOP }, ctx);
+	const page = await openPage({ plugins: [root], as: owner, viewport: DESKTOP }, ctx);
 	const b = page.browser;
 	try {
 		const who = await owner(page.server, ctx);

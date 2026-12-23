@@ -1,0 +1,6 @@
+{
+	"name": "henn1001.workflow-test-commands",
+	"version": "0.1.0",
+	"title": "Workflow command fixture",
+	"description": "A test-only scheduled command provider."
+}
