@@ -1,15 +1,6 @@
-import { Button, IconButton, Input, Menu, Modal, TextArea } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Modal, TextArea } from "@earendil-works/elanor-react";
 import { PI_WORKSPACE, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import {
-	AddIcon,
-	ArrowDownwardIcon,
-	ArrowUpwardIcon,
-	CloseIcon,
-	ErrorLine,
-	useAction,
-	useHeld,
-	useSelection,
-} from "@earendil-works/pi-roam/v1/web";
+import { CloseIcon, ErrorLine, useAction, useHeld, useSelection } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useId, useRef, useState } from "react";
 import styles from "./automations.module.css";
 import type { CommandDescription, CommandSelection } from "./command-contract.ts";
@@ -22,7 +13,14 @@ import {
 	triggerFields,
 	workflowTrigger,
 } from "./trigger-presets.ts";
-import { NAME_MAX, PROMPT_MAX, type ScheduleId, type WorkflowDefinition, WorkflowSettings } from "./workflow.ts";
+import {
+	NAME_MAX,
+	PROMPT_MAX,
+	type ScheduleId,
+	type WorkflowAction,
+	type WorkflowDefinition,
+	WorkflowSettings,
+} from "./workflow.ts";
 
 export type EditWorkflow = {
 	readonly session: SessionId;
@@ -69,13 +67,11 @@ export function WorkflowDialog({
 		if (edit?.definition === undefined) fields.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		return fields;
 	});
-	const [actions, setActions] = useState(() =>
-		(edit?.definition?.actions ?? ([{ kind: "prompt", prompt: "" }] as const)).map((item, index) => ({
-			...item,
-			id: index,
-		})),
-	);
-	const nextAction = useRef(actions.length);
+	const [selected, setSelected] = useState<WorkflowAction>(edit?.definition?.action ?? { kind: "prompt", prompt: "" });
+	const select = (item: WorkflowAction) => {
+		setConfirmed(false);
+		setSelected(item);
+	};
 	const firstField = useRef<HTMLInputElement>(null);
 	const fieldPrefix = useId();
 	const editing = edit?.schedule !== undefined;
@@ -87,33 +83,21 @@ export function WorkflowDialog({
 		: trigger.kind === "cron"
 			? !!trigger.expression.trim() && !!trigger.timeZone.trim()
 			: !calendar || (!!trigger.time && !!trigger.timeZone.trim());
-	const old = edit?.definition?.actions.flatMap((item) => (item.kind === "command" ? [item.command] : [])) ?? [];
-	const confirmations = new Set(
-		actions.flatMap((item) => {
-			if (item.kind !== "command") return [];
-			const i = old.findIndex(
-				(previous) =>
-					commandKey(previous) === commandKey(item.command) && previous.argument === item.command.argument,
-			);
-			if (i >= 0) {
-				old.splice(i, 1);
-				return [];
-			}
-			const confirm = describe(item.command)?.confirm;
-			return confirm === undefined ? [] : [confirm];
-		}),
-	);
+	const old = edit?.definition?.action;
+	const command = selected.kind === "command" ? selected.command : undefined;
+	const description = command === undefined ? undefined : describe(command);
+	const unchanged =
+		command !== undefined &&
+		old?.kind === "command" &&
+		commandKey(old.command) === commandKey(command) &&
+		old.command.argument === command.argument;
+	const confirmation = unchanged ? undefined : description?.confirm;
 	const valid =
-		(confirmations.size === 0 || confirmed) &&
+		(confirmation === undefined || confirmed) &&
 		configure !== undefined &&
 		name.trim() !== "" &&
-		actions.every((item) => item.kind === "command" || item.prompt.trim() !== "") &&
+		(selected.kind === "command" || selected.prompt.trim() !== "") &&
 		validTrigger;
-	const move = (from: number, to: number) => {
-		const ordered = [...actions];
-		[ordered[from], ordered[to]] = [ordered[to]!, ordered[from]!];
-		setActions(ordered);
-	};
 	const close = () => {
 		if (!action.pending) onClose();
 	};
@@ -141,7 +125,7 @@ export function WorkflowDialog({
 											definition: {
 												name: name.trim(),
 												trigger: workflowTrigger(trigger, edit?.definition?.trigger),
-												actions: actions.map(({ id: _id, ...item }) => item),
+												action: selected,
 											},
 										},
 										ctx,
@@ -154,7 +138,7 @@ export function WorkflowDialog({
 							<header className={styles.dialogHead}>
 								<div>
 									<Modal.Title>{editing ? "Edit automation" : "New automation"}</Modal.Title>
-									<Modal.Description>Actions run in the selected session.</Modal.Description>
+									<Modal.Description>The action runs in the selected session.</Modal.Description>
 								</div>
 								<IconButton
 									aria-label="Close"
@@ -193,177 +177,62 @@ export function WorkflowDialog({
 									) : session !== undefined && held.kind !== "loading" && configure === undefined ? (
 										<ErrorLine text="Configure access is required for this session." />
 									) : null}
-									<section className={styles.actions} aria-labelledby={`${fieldPrefix}-actions`}>
-										<h3 id={`${fieldPrefix}-actions`}>Actions</h3>
-										<p className={styles.hint}>
-											Actions run in order. The next action starts after the previous one finishes.
-										</p>
-										{actions.map((item, index) => {
-											const description = item.kind === "command" ? describe(item.command) : undefined;
-											const setCommand = (command: CommandSelection) => {
-												setConfirmed(false);
-												setActions(
-													actions.map((other) =>
-														other.id === item.id ? { id: item.id, kind: "command", command } : other,
-													),
-												);
-											};
-											return (
-												<div className={styles.field} key={item.id}>
-													<div className={styles.actionHead}>
-														<label className={styles.hint} htmlFor={`${fieldPrefix}-${item.id}`}>
-															Action {index + 1}{" "}
-															<span className={styles.type}>
-																{item.kind === "prompt" ? "Send prompt" : "Run command"}
-															</span>
-														</label>
-														{actions.length > 1 && (
-															<div>
-																<IconButton
-																	type="button"
-																	hierarchy="tertiary"
-																	aria-label={`Move up action ${index + 1}`}
-																	disabled={index === 0}
-																	onClick={() => move(index, index - 1)}
-																>
-																	<ArrowUpwardIcon />
-																</IconButton>
-																<IconButton
-																	type="button"
-																	hierarchy="tertiary"
-																	aria-label={`Move down action ${index + 1}`}
-																	disabled={index === actions.length - 1}
-																	onClick={() => move(index, index + 1)}
-																>
-																	<ArrowDownwardIcon />
-																</IconButton>
-																<IconButton
-																	type="button"
-																	hierarchy="tertiary"
-																	aria-label={`Remove action ${index + 1}`}
-																	onClick={() =>
-																		setActions(actions.filter((other) => other.id !== item.id))
-																	}
-																>
-																	<CloseIcon />
-																</IconButton>
-															</div>
-														)}
-													</div>
-													{item.kind === "command" ? (
-														<>
-															<select
-																id={`${fieldPrefix}-${item.id}`}
-																value={commandKey(item.command)}
-																onChange={(event) => {
-																	const selected = commands.find(
-																		(command) => commandKey(command) === event.target.value,
-																	);
-																	if (selected)
-																		setCommand({ id: selected.id, version: selected.version });
-																}}
-															>
-																{description === undefined && (
-																	<option value={commandKey(item.command)}>
-																		{item.command.id} (unavailable)
-																	</option>
-																)}
-																{commands.map((command) => (
-																	<option key={commandKey(command)} value={commandKey(command)}>
-																		{command.label}
-																	</option>
-																))}
-															</select>
-															{description?.argument && (
-																<label
-																	className={styles.field}
-																	htmlFor={`${fieldPrefix}-${item.id}-argument`}
-																>
-																	<span>{description.argument.label}</span>
-																	<TextArea
-																		id={`${fieldPrefix}-${item.id}-argument`}
-																		value={item.command.argument ?? ""}
-																		maxLength={description.argument.max}
-																		onChange={(event) =>
-																			setCommand({
-																				...item.command,
-																				argument: event.target.value || undefined,
-																			})
-																		}
-																	/>
-																</label>
-															)}
-														</>
-													) : (
-														<TextArea
-															id={`${fieldPrefix}-${item.id}`}
-															required
-															maxLength={PROMPT_MAX}
-															value={item.prompt}
-															onChange={(event) =>
-																setActions(
-																	actions.map((other) =>
-																		other.id === item.id && other.kind === "prompt"
-																			? { ...other, prompt: event.target.value }
-																			: other,
-																	),
-																)
-															}
-															placeholder="What should the agent do?"
-														/>
-													)}
-												</div>
-											);
-										})}
-										<Menu.Root>
-											<Menu.Trigger
-												render={
-													<Button
-														type="button"
-														hierarchy="tertiary"
-														iconStart={<AddIcon />}
-														className={styles.addAction}
-													/>
-												}
+									<div className={styles.field}>
+										<label className={styles.field}>
+											<span>Action</span>
+											<select
+												value={command === undefined ? "prompt" : commandKey(command)}
+												onChange={(event) => {
+													const key = event.target.value;
+													if (key === "prompt") select({ kind: "prompt", prompt: "" });
+													else {
+														const item = commands.find((item) => commandKey(item) === key);
+														if (item)
+															select({
+																kind: "command",
+																command: { id: item.id, version: item.version },
+															});
+													}
+												}}
 											>
-												Add action
-											</Menu.Trigger>
-											<Menu.Portal>
-												<Menu.Positioner align="start">
-													<Menu.Popup>
-														<Menu.Item
-															onClick={() =>
-																setActions([
-																	...actions,
-																	{ id: nextAction.current++, kind: "prompt", prompt: "" },
-																])
-															}
-														>
-															Send prompt
-														</Menu.Item>
-														<Menu.Item
-															disabled={commands.length === 0}
-															onClick={() => {
-																const first = commands[0];
-																if (!first) return;
-																setConfirmed(false);
-																setActions([
-																	...actions,
-																	{
-																		id: nextAction.current++,
-																		kind: "command",
-																		command: { id: first.id, version: first.version },
-																	},
-																]);
-															}}
-														>
-															Run command
-														</Menu.Item>
-													</Menu.Popup>
-												</Menu.Positioner>
-											</Menu.Portal>
-										</Menu.Root>
-									</section>
+												<option value="prompt">Send prompt</option>
+												{command !== undefined && description === undefined && (
+													<option value={commandKey(command)}>{command.id} (unavailable)</option>
+												)}
+												{commands.map((item) => (
+													<option key={commandKey(item)} value={commandKey(item)}>
+														{item.label}
+													</option>
+												))}
+											</select>
+										</label>
+										{selected.kind === "prompt" && (
+											<TextArea
+												aria-label="Prompt"
+												required
+												maxLength={PROMPT_MAX}
+												value={selected.prompt}
+												onChange={(event) => select({ kind: "prompt", prompt: event.target.value })}
+												placeholder="What should the agent do?"
+											/>
+										)}
+										{command !== undefined && description?.argument && (
+											<label className={styles.field} htmlFor={`${fieldPrefix}-argument`}>
+												<span>{description.argument.label}</span>
+												<TextArea
+													id={`${fieldPrefix}-argument`}
+													value={command.argument ?? ""}
+													maxLength={description.argument.max}
+													onChange={(event) =>
+														select({
+															kind: "command",
+															command: { ...command, argument: event.target.value || undefined },
+														})
+													}
+												/>
+											</label>
+										)}
+									</div>
 									<section className={styles.triggers} aria-labelledby={`${fieldPrefix}-when`}>
 										<h3 id={`${fieldPrefix}-when`}>When to run</h3>
 										<div className={styles.pair}>
@@ -464,14 +333,14 @@ export function WorkflowDialog({
 										)}
 										<p className={styles.hint}>{TRIGGER_HINTS[trigger.kind]}</p>
 									</section>
-									{confirmations.size > 0 && (
+									{confirmation !== undefined && (
 										<label>
 											<input
 												type="checkbox"
 												checked={confirmed}
 												onChange={(event) => setConfirmed(event.target.checked)}
 											/>
-											{[...confirmations].join(" ")}
+											{confirmation}
 										</label>
 									)}
 									<ErrorLine text={action.error ?? discovery.error} />
@@ -504,7 +373,7 @@ const TRIGGER_HINTS: Record<TriggerOption, string> = {
 	delay: "Runs once after the configured delay.",
 	interval: "Runs at regular intervals (at least 15 minutes).",
 	cron: "Use a five-field expression and an IANA time zone.",
-	idle: "Runs after the session has been idle for the full interval.",
+	idle: "Runs once after the full idle interval. New main-conversation input or Continue re-arms it.",
 };
 
 function SessionPicker({

@@ -1,4 +1,4 @@
-import { workflowState } from "./workflow.ts";
+import { workflowOutcomeLabel, workflowState } from "./workflow.ts";
 // One schedule's sheet, from its row in the rail's Automations section: its task, interval and next run (a one-off:
 // "Runs once at …", or "Ran once at …" once done), last run and its last failure, and Open session, Pause or Resume
 // (none for a one-off that is done), Run now and Delete (asked in place). The owners' overview makes the
@@ -46,6 +46,7 @@ export function ScheduleSheet({
 	const links = useLinks();
 	const action = useAction();
 	const schedule = row.schedule;
+	const item = row.workflow?.action;
 	const done = isDone(row.nextAt);
 	return (
 		<SheetFrame onClose={onClose} title={row.name}>
@@ -53,23 +54,18 @@ export function ScheduleSheet({
 				<KeyValue.Grid>
 					<KeyValue.Key>{t("task")}</KeyValue.Key>
 					<KeyValue.Value style={{ whiteSpace: "pre-wrap" }}>
-						{row.workflow === undefined
-							? row.prompt
-							: row.workflow.actions
-									.map(
-										(action, index) =>
-											`${index + 1}. ${action.kind === "prompt" ? action.prompt : action.command.id}`,
-									)
-									.join("\n")}
+						{item === undefined ? row.prompt : item.kind === "prompt" ? item.prompt : item.command.id}
 					</KeyValue.Value>
 					{row.workflow !== undefined ? (
 						<>
 							<KeyValue.Key>Status</KeyValue.Key>
 							<KeyValue.Value>
-								{row.commandProgress ?? workflowState(row.workflow.trigger, { ...row, enabled: !row.paused })}
+								{workflowState(row.workflow.trigger, { ...row, enabled: !row.paused })}
 							</KeyValue.Value>
 							<KeyValue.Key>Last outcome</KeyValue.Key>
-							<KeyValue.Value>{row.outcome ?? "Not run"}</KeyValue.Value>
+							<KeyValue.Value>
+								{row.outcome === undefined ? "Not run" : workflowOutcomeLabel[row.outcome]}
+							</KeyValue.Value>
 						</>
 					) : row.every === ONCE ? (
 						<>

@@ -1,12 +1,4 @@
-import {
-	allow,
-	constant,
-	deny,
-	type FacetHost,
-	invalid,
-	type PiRoamPrincipal,
-	until,
-} from "@earendil-works/pi-roam/v1";
+import { allow, constant, deny, type FacetHost, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type CommandAdapter, type CommandSelection, CommandWorker, ScheduledCommands } from "./command-contract.ts";
 
@@ -43,19 +35,13 @@ export function serveCommandWorker(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				dispatch: async ({ conversation, command }, ctx) => {
 					const current = await until(settings, (value) => value !== undefined, ctx);
-					if (!current?.known || current.ended || current.main !== conversation) return "skip";
+					if (!current?.known || current.ended || current.main !== conversation)
+						return { outcome: "skip", reason: "Pinned main conversation is unavailable" };
 					const adapter = find(command);
-					if (!adapter) return "unavailable";
-					if (!validArgument(adapter, command.argument)) return "failed";
-					const reference = await adapter.dispatch(conversation, command.argument, ctx);
-					if (typeof reference !== "number") return reference;
-					if (!Number.isSafeInteger(reference) || reference < 1)
-						throw invalid("args", "automation: command adapter returned an invalid reference");
-					return { kind: "command", id: command.id, version: command.version, reference };
-				},
-				reconcile: async ({ conversation, receipt }, ctx) => {
-					const adapter = find(receipt);
-					return adapter ? adapter.reconcile(conversation, receipt.reference, ctx) : "unknown";
+					if (!adapter) return { outcome: "failed", reason: "Scheduled command is unavailable" };
+					if (!validArgument(adapter, command.argument))
+						return { outcome: "failed", reason: "Invalid arguments for scheduled command" };
+					return adapter.dispatch(conversation, command.argument, ctx);
 				},
 			};
 		},

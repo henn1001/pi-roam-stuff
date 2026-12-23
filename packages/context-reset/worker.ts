@@ -10,7 +10,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId } from "@earendil-works/pi-roam/v1/harness";
-import { admitBySessionAccess, ResetEntry, type SubmissionId } from "@earendil-works/pi-roam/v1/worker";
+import { admitBySessionAccess, ResetEntry } from "@earendil-works/pi-roam/v1/worker";
 import {
 	type HeldThing,
 	HeldThings,
@@ -62,14 +62,6 @@ function resetOperation(self: Pick<StoreSelf<PiRoamPrincipal>, "registry">) {
 			);
 			return { submission } as const;
 		},
-		async read(conversation: ConversationKey, receipt: number, ctx: Ctx<PiRoamPrincipal>) {
-			const open = await until(harness, (value) => value !== undefined, ctx);
-			if (!open || open.closing) return "unknown";
-			const submission = await open.durable.submission(receipt as SubmissionId, ctx);
-			const record = await submission?.status(ctx);
-			if (record?.type !== "write" || record.conversationId !== conversationId(conversation)) return "unknown";
-			return record.status === "done" ? "applied" : record.status === "queued" ? "pending" : "failed";
-		},
 	};
 }
 
@@ -88,9 +80,10 @@ export default defineFacet((host, self) => {
 			validate: (argument) => argument === undefined,
 			dispatch: async (conversation, _, ctx) => {
 				const result = await reset.submit(conversation, ctx);
-				return result.submission?.id ?? (result.skip !== undefined ? "skip" : "failed");
+				if (result.submission !== undefined) return { outcome: "accepted" };
+				if (result.skip !== undefined) return { outcome: "skip", reason: result.skip };
+				return { outcome: "failed", reason: result.failed };
 			},
-			reconcile: reset.read,
 		});
 	});
 	host.serve(

@@ -176,11 +176,6 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.type(`${dialog} input[id$="-name"]`, "Release check");
 		await select(b, `${dialog} select`, review);
 		await b.type(`${dialog} textarea`, "Check the release checklist.");
-		await b.click(`${dialog} button[aria-haspopup="menu"]`);
-		await b.click('[role="menuitem"]');
-		// The textareas are in distinct blocks, so select the second action by its accessible label's target.
-		await b.type(`${dialog} textarea[id$="-1"]`, "Draft a status update.");
-		await b.click(`${dialog} button[aria-label="Move up action 2"]`);
 		await select(b, `${dialog} select:has(option[value="weekly"])`, "weekly");
 		await shot(b, "2-editor");
 		await b.click(`${dialog} button[type="submit"]`);
@@ -189,10 +184,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 			(row) => row.name === "Release check",
 		);
 		assert.equal(created?.paused, true);
-		assert.deepEqual(
-			created?.workflow?.actions.map((action) => (action.kind === "prompt" ? action.prompt : undefined)),
-			["Draft a status update.", "Check the release checklist."],
-		);
+		assert.deepEqual(created?.workflow?.action, { kind: "prompt", prompt: "Check the release checklist." });
 		assert.equal(created?.workflow?.trigger.kind, "cron");
 		await b.click(`[data-automation-row="${created?.schedule}"] button`);
 		await b.wait(`document.querySelector("${dialog}")?.textContent.includes("Edit automation")`);
@@ -210,7 +202,7 @@ it("leaves the README's screenshots", BROWSER, async () => {
 			(row) => row.schedule === created?.schedule,
 		);
 		assert.deepEqual(edited?.workflow?.trigger, created?.workflow?.trigger);
-		assert.deepEqual(edited?.workflow?.actions, created?.workflow?.actions);
+		assert.deepEqual(edited?.workflow?.action, created?.workflow?.action);
 		assert.equal(edited?.nextAt, created?.nextAt);
 		const editedMenu = `[data-automation-manage="${edited?.schedule}"]`;
 		await b.click(editedMenu);

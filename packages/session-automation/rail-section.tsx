@@ -35,7 +35,7 @@ import { automationPlugin } from "./plugin.ts";
 import { type OverviewCalls, ScheduleSheet } from "./schedule-sheet.tsx";
 import { everyText, isDone, ONCE } from "./slots.ts";
 import { DAYS, triggerFields } from "./trigger-presets.ts";
-import { WorkflowSettings, workflowState } from "./workflow.ts";
+import { WorkflowSettings, workflowOutcomeLabel, workflowState } from "./workflow.ts";
 import { WorkflowDialog } from "./workflow-editor.tsx";
 
 export const AutomationsView = automationPlugin.view("overview");
@@ -211,7 +211,7 @@ function AutomationRow({
 				</span>
 				<div className={styles.hint}>
 					{workflow !== undefined
-						? (row.commandProgress ?? outcomeLabel(row.outcome))
+						? outcomeLabel(row.outcome)
 						: row.lastError
 							? "Last run: Failed"
 							: row.lastAt
@@ -292,9 +292,7 @@ function AutomationRow({
 }
 
 function outcomeLabel(outcome: ScheduleRow["outcome"]): string {
-	return outcome === undefined
-		? "Not run"
-		: `Last run: ${{ success: "Succeeded", failed: "Failed", skip: "Skipped", unknown: "Unknown" }[outcome]}`;
+	return outcome === undefined ? "Not run" : `Last run: ${workflowOutcomeLabel[outcome]}`;
 }
 
 function triggerLabel(trigger: NonNullable<ScheduleRow["workflow"]>["trigger"]): { label: string; detail?: string } {
@@ -313,7 +311,7 @@ function triggerLabel(trigger: NonNullable<ScheduleRow["workflow"]>["trigger"]):
 		case "interval":
 			return { label: `Every ${everyText(Number(minutes))}` };
 		case "idle":
-			return { label: `After ${minutes} min idle` };
+			return { label: `After ${minutes} min idle`, detail: "Once per idle period" };
 		case "cron":
 			return { label: "Cron", detail: `${expression} · ${timeZone}` };
 	}

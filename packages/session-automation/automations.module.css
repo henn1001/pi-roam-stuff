@@ -168,7 +168,6 @@
 	margin-inline-start: auto;
 }
 .field,
-.actions,
 .triggers {
 	display: grid;
 	gap: 0.35rem;
@@ -202,11 +201,8 @@
 	outline: 2px solid var(--semantic-color-focus-halo);
 	outline-offset: 2px;
 }
-.actions,
 .triggers {
 	gap: 0.5rem;
-}
-.triggers {
 	padding-block-start: 0.75rem;
 	border-block-start: 1px solid var(--semantic-color-border-secondary);
 }
@@ -214,16 +210,6 @@
 	display: grid;
 	gap: 0.65rem;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.type {
-	display: inline-block;
-	margin-inline-start: 0.25rem;
-	padding: 0.06rem 0.3rem;
-	border: 1px solid var(--semantic-color-border-secondary);
-	border-radius: 0.25rem;
-}
-.addAction {
-	justify-self: start;
 }
 .settings {
 	display: grid;

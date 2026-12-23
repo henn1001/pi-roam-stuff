@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import styles from "./automations.module.css";
-import { type SavedWorkflow, WorkflowSettings, workflowState } from "./workflow.ts";
+import { type SavedWorkflow, WorkflowSettings, workflowOutcomeLabel, workflowState } from "./workflow.ts";
 import { type EditWorkflow, WorkflowDialog } from "./workflow-editor.tsx";
 
 /** Session settings still offer workflows to anyone with Configure, independently of the owner overview. */
@@ -75,8 +75,7 @@ function SessionWorkflows({ session, sessionName }: { readonly session: SessionI
 							</button>
 							<div className={styles.hint}>
 								{status}
-								{row.commandProgress && ` · ${row.commandProgress}`}
-								{row.outcome && ` · Last outcome: ${row.outcome}`}
+								{row.outcome && ` · Last outcome: ${workflowOutcomeLabel[row.outcome]}`}
 								{row.message && ` · ${row.message}`}
 							</div>
 						</div>

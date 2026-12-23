@@ -18,7 +18,7 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { CommandDescription, CommandReceipt, CommandSelection } from "./command-contract.ts";
+import { AdmissionOutcome, CommandDescription, CommandSelection } from "./command-contract.ts";
 import { automationPlugin } from "./plugin.ts";
 
 /** Shared limits for both settings workflows and the original schedule tools. */
@@ -27,8 +27,15 @@ export const PROMPT_MAX = 20_000;
 export type ScheduleId = Brand<string, "henn1001.session-automation.schedule">;
 export const ScheduleId = str<ScheduleId>({ min: 1, max: 64 });
 
-export const WorkflowOutcome = oneOf("success", "skip", "failed", "unknown");
+export const WorkflowOutcome = oneOf("accepted", "skip", "failed", "unknown");
 export type WorkflowOutcome = Static<typeof WorkflowOutcome>;
+
+export const workflowOutcomeLabel: Record<WorkflowOutcome, string> = {
+	accepted: "Accepted",
+	skip: "Skipped",
+	failed: "Failed",
+	unknown: "Unknown",
+};
 
 /** A trigger as supplied by session settings. Time-based deadlines are derived at save time. */
 export const WorkflowTrigger = union([
@@ -49,8 +56,7 @@ const definitionFields = {
 	name: str({ min: 1, max: NAME_MAX }),
 	trigger: WorkflowTrigger,
 };
-export const PromptWorkflowV1 = obj({ ...definitionFields, actions: arr(PromptAction, { min: 1 }) });
-export const WorkflowDefinition = obj({ ...definitionFields, actions: arr(WorkflowAction, { min: 1 }) });
+export const WorkflowDefinition = obj({ ...definitionFields, action: WorkflowAction });
 export type WorkflowDefinition = Static<typeof WorkflowDefinition>;
 
 /** A definition saved for an existing session. The session itself is fixed by the settings reference. */
@@ -62,7 +68,6 @@ export const SavedWorkflow = obj({
 	inFlight: bool(),
 	outcome: opt(WorkflowOutcome),
 	message: str(),
-	commandProgress: opt(str()),
 });
 export type SavedWorkflow = Static<typeof SavedWorkflow>;
 
@@ -85,6 +90,12 @@ export const WorkflowSettings = automationPlugin.remote("settings", {
 	ticks: { configure: { gives: ["list", "commands", "save", "enable", "remove"] } },
 });
 
+/** Admission request IDs carry this tag for After idle prompts, not for timed prompts. */
+export const IDLE_REQUEST_PREFIX = "henn1001.session-automation:idle:";
+
+export const IdleEvidence = obj({ busy: bool(), idleFor: int({ min: 0 }), mainInput: int({ min: 0 }) });
+export type IdleEvidence = Static<typeof IdleEvidence>;
+
 /** Server-only access to the occurrence's session worker. Each send names its pinned conversation and request. */
 export const PromptWorker = automationPlugin.remote("prompt-worker", {
 	version: 1,
@@ -92,39 +103,27 @@ export const PromptWorker = automationPlugin.remote("prompt-worker", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		idle: method(obj({}), obj({ busy: bool(), idleFor: int({ min: 0 }) })),
+		idle: method(obj({}), IdleEvidence),
 		main: method(obj({}), union([ConversationKey, nul()])),
 		send: method(
-			obj({ conversation: ConversationKey, prompt: str(), request: str({ min: 1, max: 200 }), name: str() }),
-			int(),
-		),
-		result: method(
-			obj({ conversation: ConversationKey, request: str(), receipt: int({ min: 1 }) }),
-			oneOf("pending", "success", "failed", "unknown"),
+			obj({
+				conversation: ConversationKey,
+				prompt: str({ min: 1, max: PROMPT_MAX }),
+				request: str({ min: 1, max: 200 }),
+				name: str(),
+			}),
+			AdmissionOutcome,
 		),
 	},
 });
 
-/** Pinned occurrence and its last committed dispatch state. The workflow can be edited without changing this list. */
-const occurrenceFields = {
+/** A committed dispatch marker pins the attempt. Its presence on recovery means admission is unknown. */
+export const Occurrence = obj({
 	id: str(),
 	name: str(),
 	conversation: ConversationKey,
 	slot: int(),
-};
-const occurrenceProgress = { index: int({ min: 0 }), state: oneOf("claimed", "dispatching", "sent") };
-const PromptReceipt = int({ min: 1 });
-export const PromptOccurrenceV1 = obj({
-	...occurrenceFields,
-	actions: arr(PromptAction, { min: 1 }),
-	...occurrenceProgress,
-	receipt: opt(PromptReceipt),
-});
-export const Occurrence = obj({
-	...occurrenceFields,
-	actions: arr(WorkflowAction, { min: 1 }),
-	...occurrenceProgress,
-	receipt: opt(union([PromptReceipt, CommandReceipt])),
+	action: WorkflowAction,
 });
 export type Occurrence = Static<typeof Occurrence>;
 

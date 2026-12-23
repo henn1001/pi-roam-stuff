@@ -9,13 +9,10 @@ export const Gate = gatePlugin.remote("gate", {
 	admission: obj({}),
 	methods: {
 		advanceIdleClock: method(obj({ ms: int({ min: 0 }) })),
-		blockAfterAnswer: method(obj({})),
-		pid: method(obj({}), int({ min: 1 })),
-		pendingInputs: method(obj({}), int({ min: 0 })),
+		continueMain: method(obj({})),
+		queuedInputs: method(obj({}), int({ min: 0 })),
 		blockOutside: method(obj({ root: ConversationKey })),
-		omitMarker: method(obj({ conversation: ConversationKey })),
 		wait: method(obj({})),
 		unblock: method(obj({})),
-		createConversation: method(obj({}), ConversationKey),
 	},
 });

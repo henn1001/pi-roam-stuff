@@ -35,16 +35,15 @@ import {
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { type CommandSelection, CommandWorker } from "./command-contract.ts";
+import { CommandWorker } from "./command-contract.ts";
 import { AutomationStore, type Scope } from "./own.server.ts";
 import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
 import { type RunKind, runSchedule } from "./runs.ts";
 import { afterRun, isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
 import {
+	IDLE_REQUEST_PREFIX,
 	Occurrence,
-	PromptOccurrenceV1,
-	PromptWorkflowV1,
 	type SavedWorkflow,
 	WorkflowDefinition,
 	WorkflowOutcome,
@@ -78,29 +77,26 @@ const ScheduleV1 = automationPlugin.table("schedules", {
 /** Configured workflows share the reference schedule index; tool schedules have no definition. */
 const SchedulesV2 = evolveTable(ScheduleV1, (table) =>
 	table
-		.add("workflow", opt(json(PromptWorkflowV1, { version: 1 })))
-		.add("occurrence", opt(json(PromptOccurrenceV1, { version: 1 })))
+		.add("workflow", opt(json(WorkflowDefinition, { version: 1 })))
+		.add("occurrence", opt(json(Occurrence, { version: 1 })))
 		.add("outcome", opt(json(WorkflowOutcome, { version: 1 })))
 		.add("idleSince", opt(EpochMsSchema))
 		.add("inFlight", bool({ default: false }))
 		.index("by_flight", ["inFlight", "nextAt"]),
 );
 
-// Version 1 prompt values and numeric receipts are already valid in version 2.
+/** The last eligible submission observed before claiming an idle dispatch. No value means armed for its first run. */
 const Schedules = evolveTable(SchedulesV2, (table) =>
 	table
-		.json("workflow", json(WorkflowDefinition, { version: 2, migrate: (old) => old as WorkflowDefinition }))
-		.json("occurrence", json(Occurrence, { version: 2, migrate: (old) => old as Occurrence })),
+		.add("idleInput", opt(int()))
+		.rows((row) =>
+			row.workflow?.trigger.kind === "idle" && row.lastAt !== 0 && row.lastAt >= (row.idleSince ?? row.madeAt)
+				? { idleInput: 0 }
+				: {},
+		),
 );
 
-function commandProgress(occurrence: Occurrence | undefined): string | undefined {
-	const step = occurrence?.actions[occurrence.index];
-	if (occurrence === undefined || step?.kind !== "command") return undefined;
-	const status = occurrence.state === "sent" ? "waiting for effect" : "dispatching";
-	return `Command ${occurrence.index + 1}/${occurrence.actions.length} (${step.command.id}): ${status}`;
-}
-
-const asWorkflow = (row: ScheduleRow & { readonly occurrence?: Occurrence }): SavedWorkflow => {
+const asWorkflow = (row: ScheduleRow): SavedWorkflow => {
 	if (row.workflow === undefined) throw noSchedule(row.schedule);
 	return {
 		schedule: row.schedule,
@@ -110,7 +106,6 @@ const asWorkflow = (row: ScheduleRow & { readonly occurrence?: Occurrence }): Sa
 		inFlight: row.inFlight ?? false,
 		outcome: row.outcome,
 		message: row.lastError,
-		commandProgress: commandProgress(row.occurrence),
 	};
 };
 
@@ -208,18 +203,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		) => {
 			if (running.has(row.schedule)) return;
 			running.add(row.schedule);
-			let claimedId: string | undefined;
+			let claimedId = row.occurrence?.id;
+			let eligibleInput: number | undefined;
 			const attempt =
 				row.workflow === undefined
 					? runSchedule(row, kind, { runtime: runtime.value, ran }, ctx)
 					: runWorkflow(
 							row.session,
-							row.occurrence?.conversation,
+							row.occurrence,
 							runtime.value,
 							{
 								ready: async (evidence) => {
-									if (row.workflow?.trigger.kind !== "idle" || row.occurrence !== undefined) return true;
-									const { busy, idleFor } = await evidence();
+									if (row.workflow?.trigger.kind !== "idle") return true;
+									const { busy, idleFor, mainInput } = await evidence();
 									return self.tx(async (tx) => {
 										const current = await tx.get(schedules, { schedule: row.schedule });
 										if (
@@ -234,12 +230,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 											idleFor,
 											now - Math.max(current.lastAt, current.idleSince ?? current.madeAt),
 										);
-										if (!busy && needed <= 0) return true;
-										tx.update(
-											schedules,
-											{ schedule: row.schedule },
-											{ nextAt: epochOf(now + (busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000))) },
-										);
+										const armed = current.idleInput === undefined || mainInput > current.idleInput;
+										if (armed && !busy && needed <= 0) {
+											eligibleInput = mainInput;
+											return true;
+										}
+										const delay = !armed ? 15_000 : busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000);
+										tx.update(schedules, { schedule: row.schedule }, { nextAt: epochOf(now + delay) });
 										return false;
 									}, ctx);
 								},
@@ -247,35 +244,27 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 									self.tx(async (tx) => {
 										const current = await tx.get(schedules, { schedule: row.schedule });
 										if (current?.workflow === undefined || current.nextAt !== row.nextAt) return undefined;
-										if (current.occurrence !== undefined) {
-											claimedId = current.occurrence.id;
-											return current.occurrence;
-										}
-										if (current.paused) return undefined;
+										if (current.occurrence !== undefined || current.paused) return undefined;
+										const idle = current.workflow.trigger.kind === "idle";
+										if (idle && eligibleInput === undefined) return undefined;
 										const occurrence: Occurrence = {
-											id: uuidv7(),
+											id: idle ? `${IDLE_REQUEST_PREFIX}${uuidv7()}` : uuidv7(),
 											name: current.name,
 											conversation,
 											slot: current.nextAt,
-											actions: current.workflow.actions,
-											index: 0,
-											state: "claimed",
+											action: current.workflow.action,
 										};
 										claimedId = occurrence.id;
-										tx.update(schedules, { schedule: row.schedule }, { occurrence, inFlight: true });
+										tx.update(
+											schedules,
+											{ schedule: row.schedule },
+											{
+												occurrence,
+												inFlight: true,
+												...(idle ? { idleInput: eligibleInput } : {}),
+											},
+										);
 										return occurrence;
-									}, ctx),
-								write: (prior, occurrence) =>
-									self.tx(async (tx) => {
-										const current = (await tx.get(schedules, { schedule: row.schedule }))?.occurrence;
-										if (
-											current?.id !== prior.id ||
-											current.index !== prior.index ||
-											current.state !== prior.state
-										)
-											return false;
-										tx.update(schedules, { schedule: row.schedule }, { occurrence });
-										return true;
 									}, ctx),
 								settle: (outcome, lastError, remove) =>
 									self.tx(async (tx) => {
@@ -399,10 +388,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 		return {
 			all: self.derive([all], ([rows]) => ({
-				rows: rows.slice(0, OVERVIEW_MAX).map(({ occurrence, ...row }) => {
-					const progress = commandProgress(occurrence);
-					return progress === undefined ? row : { ...row, commandProgress: progress };
-				}),
+				rows: rows.slice(0, OVERVIEW_MAX).map(({ occurrence: _occurrence, idleInput: _idleInput, ...row }) => row),
 				more: rows.length > OVERVIEW_MAX,
 			})),
 			make: ({ session, name, prompt, every, first, soonest }, ctx) =>
@@ -439,48 +425,37 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			commands: ({ session }, ctx) =>
 				runtime.value.host.root(async (root) => (await root.get(CommandWorker, { session })).list({}, root), ctx),
 			saveWorkflow: async ({ session, schedule, definition, confirmed }, ctx) => {
-				const commands = definition.actions.flatMap((action) =>
-					action.kind === "command" ? [action.command] : [],
-				);
-				const checks =
-					commands.length === 0
-						? []
+				const command = definition.action.kind === "command" ? definition.action.command : undefined;
+				const check =
+					command === undefined
+						? undefined
 						: await runtime.value.host.root(async (root) => {
 								const worker = await root.get(CommandWorker, { session });
-								const available = await worker.list({}, root);
-								return Promise.all(
-									commands.map(async (command) => {
-										const description = available.find(
-											({ id, version }) => id === command.id && version === command.version,
-										);
-										return {
-											command,
-											description,
-											valid: description !== undefined && (await worker.validate(command, root)),
-										};
-									}),
+								const description = (await worker.list({}, root)).find(
+									({ id, version }) => id === command.id && version === command.version,
 								);
+								return {
+									description,
+									valid: description !== undefined && (await worker.validate(command, root)),
+								};
 							}, ctx);
 				return self.tx(async (tx) => {
 					const prior = schedule === undefined ? undefined : await configured(tx, schedule, session);
-					const previous =
-						prior?.workflow?.actions.flatMap((action) => (action.kind === "command" ? [action.command] : [])) ??
-						[];
-					for (const { command, description, valid } of checks) {
-						const index = previous.findIndex(
-							(other: CommandSelection) =>
-								other.id === command.id &&
-								other.version === command.version &&
-								other.argument === command.argument,
-						);
-						if (index >= 0) previous.splice(index, 1);
+					if (command !== undefined && check !== undefined) {
+						const previous = prior?.workflow?.action;
+						const unchanged =
+							previous?.kind === "command" &&
+							previous.command.id === command.id &&
+							previous.command.version === command.version &&
+							previous.command.argument === command.argument;
+						const { description, valid } = check;
 						if (description === undefined) {
-							if (index < 0) throw invalid("args", `automation: command is unavailable: ${command.id}`);
-							continue; // An unchanged action can be kept or moved while its provider is disabled.
+							if (!unchanged) throw invalid("args", `automation: command is unavailable: ${command.id}`);
+						} else {
+							if (!valid) throw invalid("args", `automation: invalid arguments for ${description.label}`);
+							if (!unchanged && description.confirm !== undefined && !confirmed)
+								throw invalid("args", `automation: confirm unattended ${description.label} before saving`);
 						}
-						if (!valid) throw invalid("args", `automation: invalid arguments for ${description.label}`);
-						if (index < 0 && description.confirm !== undefined && !confirmed)
-							throw invalid("args", `automation: confirm unattended ${description.label} before saving`);
 					}
 					if (schedule !== undefined && prior !== undefined) {
 						const row = prior;
@@ -499,6 +474,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 								name: definition.name,
 								workflow: definition,
 								nextAt,
+								idleInput: definition.trigger.kind === "idle" ? row.idleInput : undefined,
 								idleSince:
 									definition.trigger.kind === "idle"
 										? row.workflow?.trigger.kind === "idle"
@@ -507,7 +483,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 										: undefined,
 							},
 						);
-						return asWorkflow({ ...row, workflow: definition });
+						return asWorkflow({ ...row, workflow: definition, nextAt });
 					}
 					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
 					if (items.length >= SCHEDULES_MAX)

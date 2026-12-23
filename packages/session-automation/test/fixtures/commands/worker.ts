@@ -12,7 +12,6 @@ export default defineFacet((_host, self) => {
 			argument: { label: "Expected value", max: 8 },
 		},
 		validate: (argument) => argument === "apply",
-		dispatch: async () => 42,
-		reconcile: async (_conversation, reference) => (reference === 42 ? "applied" : "unknown"),
+		dispatch: async () => ({ outcome: "accepted" }),
 	});
 });

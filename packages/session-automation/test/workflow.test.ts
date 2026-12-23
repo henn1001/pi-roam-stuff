@@ -3,21 +3,17 @@ import { it } from "node:test";
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import { WorkflowDefinition } from "../workflow.ts";
 
-it("validates a nonempty ordered list of prompts and rejects unsupported action tags", () => {
+it("requires exactly one supported action", () => {
 	const trigger = { kind: "idle", minutes: 30 };
-	const actions = [
-		{ kind: "prompt", prompt: "First prompt" },
-		{ kind: "prompt", prompt: "Second prompt" },
-	];
-	const definition = { name: "Idle check", trigger, actions };
+	const action = { kind: "prompt", prompt: "A prompt" };
+	const definition = { name: "Idle check", trigger, action };
 	assert.equal(checkValue(WorkflowDefinition, definition), undefined);
-	assert.equal(checkValue(WorkflowDefinition, { ...definition, actions: [...actions].reverse() }), undefined);
-	for (const invalid of [
-		[],
-		[{ kind: "reset" }],
-		[{ kind: "command", id: "command" }],
-		[{ kind: "prompt", prompt: "" }],
-	]) {
-		assert.notEqual(checkValue(WorkflowDefinition, { ...definition, actions: invalid }), undefined);
+	assert.notEqual(
+		checkValue(WorkflowDefinition, { name: definition.name, trigger, actions: [action, action] }),
+		undefined,
+	);
+	assert.notEqual(checkValue(WorkflowDefinition, { ...definition, actions: [action, action] }), undefined);
+	for (const invalid of [{ kind: "reset" }, { kind: "command", id: "command" }, { kind: "prompt", prompt: "" }]) {
+		assert.notEqual(checkValue(WorkflowDefinition, { ...definition, action: invalid }), undefined);
 	}
 });

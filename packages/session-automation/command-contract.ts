@@ -21,9 +21,8 @@ import { automationPlugin } from "./plugin.ts";
 const MAX_ARGUMENT = 20_000;
 const CommandId = str({ min: 1, max: 200 });
 const Version = int({ min: 1 });
-const Reference = int({ min: 1 });
 
-/** A version identifies the meaning of both the argument and the receipt for an adapter. */
+/** A version identifies an adapter and its argument contract. */
 export const CommandSelection = obj({ id: CommandId, version: Version, argument: opt(str({ max: MAX_ARGUMENT })) });
 export type CommandSelection = Static<typeof CommandSelection>;
 
@@ -36,14 +35,14 @@ export const CommandDescription = obj({
 });
 export type CommandDescription = Static<typeof CommandDescription>;
 
-export const CommandReceipt = obj({ kind: lit("command"), id: CommandId, version: Version, reference: Reference });
-export type CommandReceipt = Static<typeof CommandReceipt>;
+/** Admission is final for the scheduler, even when the admitted work is still queued. */
+export const AdmissionOutcome = union([
+	obj({ outcome: lit("accepted") }),
+	obj({ outcome: oneOf("skip", "failed"), reason: str({ min: 1, max: 500 }) }),
+]);
+export type AdmissionOutcome = Static<typeof AdmissionOutcome>;
 
-const CommandStop = oneOf("unavailable", "skip", "failed", "unknown");
-const CommandResult = union([CommandStop, oneOf("pending", "applied", "noop")]);
-export type CommandResult = Static<typeof CommandResult>;
-
-/** Adapters receive a pinned conversation, never a user-supplied route. Reconcile must only read. */
+/** Adapters receive a pinned conversation, never a user-supplied route. */
 export type CommandAdapter = {
 	readonly description: CommandDescription;
 	validate(argument: string | undefined): boolean;
@@ -51,12 +50,7 @@ export type CommandAdapter = {
 		conversation: Static<typeof ConversationKey>,
 		argument: string | undefined,
 		ctx: Ctx<PiRoamPrincipal>,
-	): Promise<number | "skip" | "failed">;
-	reconcile(
-		conversation: Static<typeof ConversationKey>,
-		reference: number,
-		ctx: Ctx<PiRoamPrincipal>,
-	): Promise<CommandResult>;
+	): Promise<AdmissionOutcome>;
 };
 
 /** Worker contributions share this registry by name and version, not JS module identity. */
@@ -72,10 +66,6 @@ export const CommandWorker = automationPlugin.remote("command-worker", {
 	methods: {
 		list: method(obj({}), arr(CommandDescription)),
 		validate: method(CommandSelection, bool()),
-		dispatch: method(
-			obj({ conversation: ConversationKey, command: CommandSelection }),
-			union([CommandReceipt, CommandStop]),
-		),
-		reconcile: method(obj({ conversation: ConversationKey, receipt: CommandReceipt }), CommandResult),
+		dispatch: method(obj({ conversation: ConversationKey, command: CommandSelection }), AdmissionOutcome),
 	},
 });

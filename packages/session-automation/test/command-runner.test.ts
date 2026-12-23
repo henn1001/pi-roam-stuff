@@ -7,85 +7,59 @@ import { CommandWorker } from "../command-contract.ts";
 import { type Occurrence, PromptWorker } from "../workflow.ts";
 import { type RunJournal, runWorkflow } from "../workflow-runner.ts";
 
-it("waits for the saved command receipt after restart, and never redispatches an unknown operation", async () => {
+it("recovers an interrupted dispatch without another worker call", async () => {
 	const session = "session" as SessionId;
 	const pinned = "1" as ConversationKey;
-	const command = { id: "fixture.command", version: 1 };
-	const receipt = { kind: "command", ...command, reference: 42 } as const;
-	const events: string[] = [];
 	const controller = new AbortController();
-	const before = { abortSignal: controller.signal } as Ctx<PiRoamPrincipal>;
-	const claimed: Occurrence = {
+	const marker: Occurrence = {
 		id: "occurrence",
 		name: "Example",
 		conversation: pinned,
 		slot: 1,
-		index: 0,
-		state: "claimed",
-		actions: [
-			{ kind: "prompt", prompt: "first" },
-			{ kind: "command", command },
-			{ kind: "prompt", prompt: "last" },
-		],
+		action: { kind: "command", command: { id: "fixture.command", version: 1 } },
 	};
-	let current = claimed;
-	const root = {
-		get: async (service: unknown) => {
-			if (service === Things) return { archivedOf: async () => [{ archived: false }] };
-			if (service === PromptWorker)
-				return {
-					main: async () => {
-						throw new Error("must not repin on restart");
-					},
-					send: async ({ prompt, conversation }: { prompt: string; conversation: unknown }) => {
-						assert.equal(conversation, pinned);
-						events.push(prompt);
-						return 1;
-					},
-					result: async () => "success",
-				};
-			assert.equal(service, CommandWorker);
-			return {
-				dispatch: async () => {
-					events.push("dispatch");
-					return receipt;
-				},
-				reconcile: async (input: unknown, ctx: unknown) => {
-					assert.deepEqual(input, { conversation: pinned, receipt });
-					if (ctx === before) {
-						controller.abort();
-						return "pending";
-					}
-					events.push("applied");
-					return "applied";
-				},
-			};
-		},
-	};
+	let saved: Occurrence | undefined;
+	let calls = 0;
+	const outcomes: string[] = [];
 	const runtime = {
 		host: {
-			root: async (fn: (ctx: unknown) => unknown, ctx: unknown) =>
-				fn(Object.assign(ctx === before ? ctx : {}, root)),
+			root: async (fn: (ctx: unknown) => unknown) =>
+				fn({
+					get: async (service: unknown) => {
+						assert.equal(controller.signal.aborted, false, "recovery cannot contact a worker");
+						if (service === Things) return { archivedOf: async () => [{ archived: false }] };
+						if (service === PromptWorker) return { main: async () => pinned };
+						assert.equal(service, CommandWorker);
+						return {
+							dispatch: async () => {
+								assert.deepEqual(saved, marker);
+								calls++;
+								controller.abort();
+								throw new Error("admission reply lost");
+							},
+						};
+					},
+				}),
 		},
 	} as unknown as ServerRuntime;
 	const journal: RunJournal = {
 		ready: async () => true,
-		claim: async () => current,
-		write: async (_prior, next) => {
-			current = next;
-			return true;
+		claim: async (conversation) => {
+			assert.equal(conversation, pinned);
+			assert.equal(saved, undefined);
+			saved = marker;
+			return saved;
 		},
 		settle: async (outcome) => {
-			events.push(outcome);
+			outcomes.push(outcome);
+			saved = undefined;
 		},
 	};
-	await runWorkflow(session, pinned, runtime, journal, before);
-	assert.deepEqual(events, ["first", "dispatch"]);
-	assert.equal(current.state, "sent");
-	assert.deepEqual(current.receipt, receipt);
-	await runWorkflow(session, pinned, runtime, journal, BACKGROUND_CONTEXT as Ctx<PiRoamPrincipal>);
-	assert.deepEqual(events, ["first", "dispatch", "applied", "last", "success"]);
-	current = { ...claimed, index: 1, state: "dispatching" };
-	await runWorkflow(session, pinned, runtime, journal, BACKGROUND_CONTEXT as Ctx<PiRoamPrincipal>);
-	assert.deepEqual(events, ["first", "dispatch", "applied", "last", "success", "unknown"]);
+	await runWorkflow(session, undefined, runtime, journal, { abortSignal: controller.signal } as Ctx<PiRoamPrincipal>);
+	assert.deepEqual(saved, marker);
+	assert.deepEqual(outcomes, []);
+	await runWorkflow(session, saved, runtime, journal, BACKGROUND_CONTEXT as Ctx<PiRoamPrincipal>);
+	assert.equal(calls, 1);
+	assert.equal(saved, undefined);
+	assert.deepEqual(outcomes, ["unknown"]);
 });

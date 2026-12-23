@@ -46,6 +46,8 @@ The browser suite is skipped if `CHROMIUM_BIN` is not set. Tests use temporary P
 
 ## Scheduled reset
 
-When Session Automation is enabled, choose **Run command → Reset context** in a workflow. Confirm unattended reset when you add the action. It resets the workflow's pinned main conversation using the effective message above. The next workflow action waits for the reset write to be placed. No browser is required, and the transcript is kept. Disabling Context Reset makes its scheduled action unavailable but does not withdraw writes already accepted.
+When Session Automation is enabled, choose **Reset context** as the schedule's action and confirm unattended reset. No browser is required. The worker uses the effective message and refuses the reset if the pinned conversation is no longer main.
+
+**Accepted** means Durable admitted the passive write, not that it placed the reset. A busy conversation can queue the write. Use **After idle** to reset once after a full quiet interval. New main-conversation input or Continue re-arms the schedule; the reset itself does not. If dispatch is interrupted and admission cannot be confirmed, Session Automation reports **Unknown** and does not retry that occurrence. Disabling Context Reset makes its scheduled action unavailable but does not withdraw writes already accepted.
 
 With Session Automation disabled, Pi Roam can log `registry_undeclared` for the optional adapter. This does not affect interactive reset.
