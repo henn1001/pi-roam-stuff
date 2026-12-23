@@ -1,0 +1,6 @@
+{
+	"name": "henn1001.context-reset",
+	"version": "0.1.0",
+	"title": "Context reset",
+	"description": "Reset a conversation's model context without deleting its transcript."
+}
