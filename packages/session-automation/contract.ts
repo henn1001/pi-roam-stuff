@@ -13,7 +13,10 @@ import { automationPlugin } from "./plugin.ts";
 export const AUTOMATION_SWITCHES = ["schedule", "list", "change", "pause", "resume", "run", "remove"] as const;
 
 /** The automation tools: one switch per tool; Use gives the agents those switched on. */
-export const AutomationToolsKind = automationPlugin.thing("tools", toolSwitches(AUTOMATION_SWITCHES, "Automation"));
+export const AutomationToolsKind = automationPlugin.thing(
+	"tools",
+	toolSwitches(AUTOMATION_SWITCHES, "Automation tools"),
+);
 
 /** An automation tools thing's id. */
 export type AutomationToolsId = IdOf<typeof AutomationToolsKind>;

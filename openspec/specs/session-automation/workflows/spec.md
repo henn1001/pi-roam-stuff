@@ -9,6 +9,11 @@ Let people schedule one prompt or supported command per trigger in an existing s
 ### Requirement: Configure session workflows in settings
 Session Automation SHALL let people with Configure create, edit, pause, resume, and remove schedules for an existing session. A schedule SHALL have exactly one trigger and one action: Send prompt or a supported Run command. The plugin SHALL reject invalid definitions and unauthorized changes.
 
+#### Scenario: Manage workflows independently of agent tool permissions
+- **WHEN** a person with Configure opens **Automations** in an existing session’s Settings
+- **THEN** the session workflow controls are available even if the Automations entry is inherited or **Automation tools** are disabled
+- **AND** disabling **Automation tools** does not stop existing schedules.
+
 #### Scenario: Configure an idle workflow without prompting the agent
 - **WHEN** an authorized person saves After idle for 30 minutes with a Send prompt action
 - **THEN** settings show the saved trigger and action without starting a model turn

@@ -8,7 +8,7 @@ Session Automation schedules prompts and context commands in existing Pi Roam se
 2. Choose one action: **Send prompt**, **Compact context**, or **Reset context** when Context Reset is enabled. Choose a preset (Hourly, Daily, Weekdays, or Weekly) or configure a delay, custom interval, cron expression, or idle trigger. Hourly uses a 60-minute interval; the calendar presets use the selected local time and time zone.
 3. New automations start paused. Select **Resume** to enable them. **Pause** prevents new occurrences. Editing an automation does not change the conversation or action of an occurrence in flight. Deleting it does not withdraw work already accepted.
 
-You can also open a session's **Settings → Agent tools → Automation** to manage that session's workflows. Both editors require Configure on the target session, independent of write access to the inherited tool switches.
+You can also open a session's **Settings → Automations** to manage that session's workflows. Both editors require Configure on the target session, independent of write access to the inherited tool switches. Use **Settings → Agent tools → Automation tools** to control agent access. Disabling those tools does not stop existing schedules.
 
 | Trigger | Behavior |
 | --- | --- |

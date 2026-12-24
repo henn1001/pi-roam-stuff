@@ -11,11 +11,12 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import styles from "./automations.module.css";
+import type { AutomationsPageKind } from "./contract.ts";
 import { type SavedWorkflow, WorkflowSettings, workflowOutcomeLabel, workflowState } from "./workflow.ts";
 import { type EditWorkflow, WorkflowDialog } from "./workflow-editor.tsx";
 
 /** Session settings still offer workflows to anyone with Configure, independently of the owner overview. */
-export function WorkflowSettingsPart({ workspace, thing }: ThingSettingsProps) {
+export function WorkflowSettingsPart({ workspace, thing }: ThingSettingsProps<typeof AutomationsPageKind>) {
 	const located = useLocate({ kind: "thing", workspace, thing });
 	const place = located.kind === "ready" ? located.path.at(-1) : undefined;
 	if (place?.kind !== SessionWorkspace.name) return null;

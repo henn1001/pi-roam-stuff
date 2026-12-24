@@ -13,7 +13,6 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 	switchesPage(self, AutomationToolsKind, {
 		makeRow: CheckRow,
-		more: WorkflowSettingsPart,
 		title: messages.message("kindTitle"),
 		icon: CalendarMonthIcon,
 		switches: AUTOMATION_SWITCHES,
@@ -33,6 +32,7 @@ export default defineFacet((_host, self) => {
 		title: messages.message("automations"),
 		icon: AutomationsRouteIcon,
 		configuration: true,
+		settings: { component: WorkflowSettingsPart },
 		views: [
 			{ id: AutomationsView, title: messages.message("automations"), component: AutomationsPage, area: "main" },
 		],

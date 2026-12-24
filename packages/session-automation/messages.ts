@@ -5,10 +5,10 @@ import { automationPlugin } from "./plugin.ts";
 
 export const messages = automationPlugin.messages({
 	en: {
-		kindTitle: "Automation",
+		kindTitle: "Automation tools",
 		// The tools kind's Settings (`switchesPage`).
 		toolsNote: "Agents can schedule tasks for themselves: their session wakes on a timer and the agent reports.",
-		toolsHidden: "Disabled here: agents here and below get no schedule tools.",
+		toolsHidden: "Disabled here: agents here and below get no schedule tools. Existing schedules are unaffected.",
 		toolSchedule: "Make schedules",
 		toolList: "List their session's schedules",
 		toolChange: "Change schedules",
@@ -46,10 +46,11 @@ export const messages = automationPlugin.messages({
 		removeConfirm: "Delete this schedule? Its session stays.",
 	},
 	de: {
-		kindTitle: "Automatisierung",
+		kindTitle: "Automatisierungswerkzeuge",
 		toolsNote:
 			"Agenten können sich Aufgaben einplanen: Ihre Sitzung wacht nach Zeitplan auf und der Agent berichtet.",
-		toolsHidden: "Hier ausgeschaltet: Agenten hier und darunter bekommen keine Zeitplan-Werkzeuge.",
+		toolsHidden:
+			"Hier ausgeschaltet: Agenten hier und darunter bekommen keine Zeitplan-Werkzeuge. Bestehende Zeitpläne bleiben unverändert.",
 		toolSchedule: "Zeitpläne anlegen",
 		toolList: "Zeitpläne ihrer Sitzung auflisten",
 		toolChange: "Zeitpläne ändern",

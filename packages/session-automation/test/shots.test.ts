@@ -44,7 +44,7 @@ import {
 	type Viewport,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { AutomationToolsKind } from "../contract.ts";
+import { AutomationsPageKind, AutomationToolsKind } from "../contract.ts";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -244,11 +244,16 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		const tools = await page.server.host.get(OneThing, { kind: AutomationToolsKind.name }, context);
 		const thing = await until(tools.thing, (id) => id !== "", within("the Automation tools", context));
 		await page.open(`/at/w/${review}/t/${thing}/settings?from=pi.coding.app`);
+		await b.wait(`document.querySelector("[data-switches-settings]") !== null`);
+		assert.equal(
+			await b.evaluate(`document.querySelector('section[aria-label="Session Automation"]') === null`),
+			true,
+		);
+		const pages = await page.server.host.get(OneThing, { kind: AutomationsPageKind.name }, context);
+		const automations = await until(pages.thing, (id) => id !== "", within("Automations", context));
+		await page.open(`/at/w/${review}/t/${automations}/settings?from=pi.coding.app`);
 		const settings = 'section[aria-label="Session Automation"]';
 		await b.wait(`document.querySelector('${settings}')?.textContent.includes("Release check updated")`);
-		const section = await b.box(settings);
-		const switches = await b.box("[data-switches-settings] [data-switches]");
-		assert.ok(Math.abs(section.x - switches.x) < 1 && Math.abs(section.width - switches.width) < 1);
 	} finally {
 		delete process.env.AUTOMATION_ONCE_LEAD_MS;
 		await page.close(context);
