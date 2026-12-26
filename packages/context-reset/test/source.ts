@@ -10,7 +10,7 @@ export async function resetSource(automation = false): Promise<string> {
 	const plugins = [
 		"packages/context-reset",
 		"test-fixtures/context-reset-inspect",
-		...(automation ? ["packages/session-automation"] : []),
+		...(automation ? ["packages/automation"] : []),
 	];
 	await cp(
 		join(packages, "../test-fixtures/context-reset-inspect"),
@@ -18,12 +18,11 @@ export async function resetSource(automation = false): Promise<string> {
 		{ recursive: true },
 	);
 	await writeFile(join(root, "package.json"), JSON.stringify({ chord: { plugins } }));
-	for (const name of ["context-reset", "session-automation"]) {
+	for (const name of ["context-reset", "automation"]) {
 		const target = join(root, "packages", name);
 		await mkdir(target, { recursive: true });
 		for (const file of await readdir(join(packages, name))) {
-			if (name === "session-automation" && !automation && !["command-contract.ts", "plugin.ts"].includes(file))
-				continue;
+			if (name === "automation" && !automation && !["command-contract.ts", "plugin.ts"].includes(file)) continue;
 			if (/\.(ts|tsx|css|json)$/.test(file)) await cp(join(packages, name, file), join(target, file));
 		}
 	}

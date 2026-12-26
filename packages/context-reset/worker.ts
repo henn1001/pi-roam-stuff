@@ -18,7 +18,7 @@ import {
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { ScheduledCommands } from "../session-automation/command-contract.ts";
+import { ScheduledCommands } from "../automation/command-contract.ts";
 import { ContextReset } from "./own.ts";
 import { contextReset } from "./plugin.ts";
 import { ResetSettings } from "./settings.ts";

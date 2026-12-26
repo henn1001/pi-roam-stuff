@@ -1,4 +1,4 @@
-# Session Automation Workflows Specification
+# Automation Workflows Specification
 
 ## Purpose
 
@@ -7,7 +7,7 @@ Let people schedule one prompt or supported command per trigger in an existing s
 ## Requirements
 
 ### Requirement: Configure session workflows in settings
-Session Automation SHALL let people with Configure create, edit, pause, resume, and remove schedules for an existing session. A schedule SHALL have exactly one trigger and one action: Send prompt or a supported Run command. The plugin SHALL reject invalid definitions and unauthorized changes.
+Automation SHALL let people with Configure create, edit, pause, resume, and remove schedules for an existing session. A schedule SHALL have exactly one trigger and one action: Send prompt or a supported Run command. The plugin SHALL reject invalid definitions and unauthorized changes.
 
 #### Scenario: Manage workflows independently of agent tool permissions
 - **WHEN** a person with Configure opens **Automations** in an existing session’s Settings

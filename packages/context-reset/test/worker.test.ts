@@ -25,9 +25,9 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
 import { Inspect } from "../../../test-fixtures/context-reset-inspect/own.ts";
-import { CommandWorker } from "../../session-automation/command-contract.ts";
-import { Gate } from "../../session-automation/test/fixtures/gate/contract.ts";
-import { PromptWorker, type WorkflowDefinition, WorkflowSettings } from "../../session-automation/workflow.ts";
+import { CommandWorker } from "../../automation/command-contract.ts";
+import { Gate } from "../../automation/test/fixtures/gate/contract.ts";
+import { PromptWorker, type WorkflowDefinition, WorkflowSettings } from "../../automation/workflow.ts";
 import { ContextReset } from "../own.ts";
 
 import { resetSource } from "./source.ts";
@@ -165,7 +165,7 @@ test("reset is authorized and scoped to the session and key", { timeout: 120000 
 test("admits a standalone reset while busy, using the effective note", { timeout: 30000 }, async (t) => {
 	const root = await resetSource(true);
 	t.after(() => rm(root, { recursive: true, force: true }));
-	const gate = fileURLToPath(new URL("../../session-automation/test/fixtures/gate/", import.meta.url));
+	const gate = fileURLToPath(new URL("../../automation/test/fixtures/gate/", import.meta.url));
 	const server = await testServer({ sharedRoot: root, plugins: [TEST_MODEL_PROVIDER, gate], idleMs: 30000 }, context);
 	t.after(() => server.close(context));
 	const who = await owner(server, context);

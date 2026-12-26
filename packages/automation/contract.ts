@@ -1,5 +1,5 @@
-// The automation tools kind (`henn1001.session-automation.tools`): whether the session's agents get the schedule tools
-// (`henn1001__session_automation__tools__schedule`, `__list`, `__change`, `__pause`, `__resume`, `__run`, `__remove`), one
+// The automation tools kind (`henn1001.automation.tools`): whether the session's agents get the schedule tools
+// (`henn1001__automation__tools__schedule`, `__list`, `__change`, `__pause`, `__resume`, `__run`, `__remove`), one
 // switch each. The plugin seeds one in Pi, so every session has them unless a place hides it or a nearer one overrides
 // it. Data only: every facet imports it.
 

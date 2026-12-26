@@ -1,6 +1,6 @@
 {
-	"name": "henn1001-session-automation",
-	"version": "0.1.0",
+	"name": "henn1001-automation",
+	"version": "0.2.0",
 	"description": "Schedules that wake a session's agent on a timer: the agent sets them up, each run's input is the schedule's task, its answer the report.",
 	"keywords": [
 		"pi-roam-plugin"

@@ -1,6 +1,6 @@
-# Session Automation
+# Automation
 
-Session Automation schedules prompts and context commands in existing Pi Roam sessions. Enable the plugin from this repository's plugin source. It targets Pi Roam 1.10.0 and uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store. Disable duplicate schedules before enabling equivalent ones in this fork.
+Automation schedules prompts and context commands in existing Pi Roam sessions. Enable the plugin from this repository's plugin source. It targets Pi Roam 1.10.0 and uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store or data from the former `henn1001.session-automation` plugin. The former data remains in place; schedules are not migrated. Disable duplicate schedules before enabling equivalent ones in this fork.
 
 ## Configure a workflow
 
@@ -38,7 +38,7 @@ A one-shot schedule is done when its dispatch settles. Timed schedules can dispa
 
 Only registered worker commands can run. Settings cannot invoke browser command callbacks, run shell commands, create sessions, or target another session. Disabling a provider leaves its action visible so it can be replaced or its schedule removed. It does not withdraw work already accepted. Development-only multi-action workflows are not migrated.
 
-The optional agent tools (`henn1001__session_automation__tools`) still create and manage single-prompt schedules in the calling session only. They do not manage settings workflows. The owner overview controls remain available for those tool schedules.
+The optional agent tools (`henn1001__automation__tools`) still create and manage single-prompt schedules in the calling session only. They do not manage settings workflows. The owner overview controls remain available for those tool schedules.
 
 ## Verify on Pi Roam 1.10.0
 

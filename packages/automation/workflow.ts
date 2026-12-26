@@ -24,7 +24,7 @@ import { automationPlugin } from "./plugin.ts";
 /** Shared limits for both settings workflows and the original schedule tools. */
 export const NAME_MAX = 100;
 export const PROMPT_MAX = 20_000;
-export type ScheduleId = Brand<string, "henn1001.session-automation.schedule">;
+export type ScheduleId = Brand<string, "henn1001.automation.schedule">;
 export const ScheduleId = str<ScheduleId>({ min: 1, max: 64 });
 
 export const WorkflowOutcome = oneOf("accepted", "skip", "failed", "unknown");
@@ -91,7 +91,7 @@ export const WorkflowSettings = automationPlugin.remote("settings", {
 });
 
 /** Admission request IDs carry this tag for After idle prompts, not for timed prompts. */
-export const IDLE_REQUEST_PREFIX = "henn1001.session-automation:idle:";
+export const IDLE_REQUEST_PREFIX = "henn1001.automation:idle:";
 
 export const IdleEvidence = obj({ busy: bool(), idleFor: int({ min: 0 }), mainInput: int({ min: 0 }) });
 export type IdleEvidence = Static<typeof IdleEvidence>;

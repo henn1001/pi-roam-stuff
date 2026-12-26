@@ -76,7 +76,7 @@ function script(code: string): string {
 /** The first session's agent: schedules "News" every hour, due a minute ago, then answers each run. */
 const FIRST_SCRIPT = [
 	script(
-		"return await tools.henn1001__session_automation__tools__schedule({ name: 'News', prompt: 'Check the news', " +
+		"return await tools.henn1001__automation__tools__schedule({ name: 'News', prompt: 'Check the news', " +
 			"every: '1h', first: new Date(Date.now() - 60000).toISOString() });",
 	),
 	"Scheduled.",
@@ -158,7 +158,7 @@ function pluginInputs(session: SessionId, count: number): Promise<readonly Entry
 		const ofPlugin = (view: ConversationView | null) =>
 			(view?.entries ?? []).filter((entry) => {
 				const author = inputAuthor(entry);
-				return author?.kind === "plugin" && author.plugin === "henn1001.session-automation";
+				return author?.kind === "plugin" && author.plugin === "henn1001.automation";
 			});
 		const view = (await until(
 			read.view,
@@ -257,7 +257,7 @@ it("lets the owners run, pause, resume and delete any schedule", async () => {
 
 /** A code mode answer making the one-off "Reminder", due 1.5 s from when it runs. */
 const REMINDER = script(
-	"return await tools.henn1001__session_automation__tools__schedule({ name: 'Reminder', prompt: 'Remind me to call Ann', " +
+	"return await tools.henn1001__automation__tools__schedule({ name: 'Reminder', prompt: 'Remind me to call Ann', " +
 		"first: new Date(Date.now() + 1500).toISOString() });",
 );
 
@@ -319,7 +319,7 @@ it("runs a one-off once at its time and keeps it done: run now runs it again, re
 
 it("moves a done one-off to a new time, where it runs again, and makes it repeat with an interval", async () => {
 	process.env.AUTOMATION_ONCE_LEAD_MS = "500";
-	const tools = "tools.henn1001__session_automation__tools__";
+	const tools = "tools.henn1001__automation__tools__";
 	const mine = `(await ${tools}list({})).schedules[0].schedule`;
 	await sessionsAnswer([
 		REMINDER,
@@ -361,7 +361,7 @@ it("keeps another session's agent off a schedule: unknown to it, unchanged", asy
 	const [row] = await overview((rows) => rows[0]?.runs === 1, "the first run");
 	await sessionsAnswer([
 		script(
-			"try { await tools.henn1001__session_automation__tools__pause({ schedule: " +
+			"try { await tools.henn1001__automation__tools__pause({ schedule: " +
 				`${JSON.stringify(row!.schedule)} }); return 'paused'; } catch (error) { return 'refused: ' + error.message; }`,
 		),
 		"Done.",
@@ -674,7 +674,7 @@ it("admits a standalone compaction without Context Reset or waiting for a summar
 			trigger: { kind: "delay", minutes: 1 },
 			action: {
 				kind: "command",
-				command: { id: "henn1001.session-automation.compact", version: 1, argument: "Keep the first answer" },
+				command: { id: "henn1001.automation.compact", version: 1, argument: "Keep the first answer" },
 			},
 		},
 		test,

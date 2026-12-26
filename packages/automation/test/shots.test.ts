@@ -65,7 +65,7 @@ function script(code: string): string {
 	return callAnswer("codemode", { code });
 }
 
-const TOOLS = "tools.henn1001__session_automation__tools__";
+const TOOLS = "tools.henn1001__automation__tools__";
 
 /** The first session's agent: schedules the tweets every 13 hours, due a minute ago, then answers its run. */
 const TWEETS_SCRIPT = [
@@ -245,14 +245,11 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		const thing = await until(tools.thing, (id) => id !== "", within("the Automation tools", context));
 		await page.open(`/at/w/${review}/t/${thing}/settings?from=pi.coding.app`);
 		await b.wait(`document.querySelector("[data-switches-settings]") !== null`);
-		assert.equal(
-			await b.evaluate(`document.querySelector('section[aria-label="Session Automation"]') === null`),
-			true,
-		);
+		assert.equal(await b.evaluate(`document.querySelector('section[aria-label="Automation"]') === null`), true);
 		const pages = await page.server.host.get(OneThing, { kind: AutomationsPageKind.name }, context);
 		const automations = await until(pages.thing, (id) => id !== "", within("Automations", context));
 		await page.open(`/at/w/${review}/t/${automations}/settings?from=pi.coding.app`);
-		const settings = 'section[aria-label="Session Automation"]';
+		const settings = 'section[aria-label="Automation"]';
 		await b.wait(`document.querySelector('${settings}')?.textContent.includes("Release check updated")`);
 	} finally {
 		delete process.env.AUTOMATION_ONCE_LEAD_MS;

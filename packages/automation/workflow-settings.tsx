@@ -53,9 +53,9 @@ function SessionWorkflows({ session, sessionName }: { readonly session: SessionI
 	}, [configure, readRun, revision]);
 	if (configure === undefined) return null;
 	return (
-		<section className={styles.settings} aria-label="Session Automation">
+		<section className={styles.settings} aria-label="Automation">
 			<header className={styles.actionHead}>
-				<h3>Session Automation</h3>
+				<h3>Automation</h3>
 				<Button hierarchy="secondary" onClick={() => setEdit({ session, sessionName })}>
 					New automation
 				</Button>
