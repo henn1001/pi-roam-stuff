@@ -14,6 +14,7 @@ import {
 	workflowTrigger,
 } from "./trigger-presets.ts";
 import {
+	DEFAULT_GRACE_MINUTES,
 	NAME_MAX,
 	PROMPT_MAX,
 	type PrecheckDiagnostics,
@@ -71,8 +72,8 @@ export function WorkflowDialog({
 	const [preview, setPreview] = useState<PrecheckDiagnostics>();
 	const [command, setCommand] = useState(edit?.definition?.precheck?.command ?? "");
 	const [timeout, setTimeoutText] = useState(String(edit?.definition?.precheck?.timeoutSeconds ?? 60));
-	const [grace, setGrace] = useState(String(edit?.definition?.graceMinutes ?? (edit?.definition ? "" : 720)));
-	const [customGrace, setCustomGrace] = useState(() => !["", "0", "60", "720", "1440"].includes(grace));
+	const [grace, setGrace] = useState(String(edit?.definition?.graceMinutes ?? DEFAULT_GRACE_MINUTES));
+	const [customGrace, setCustomGrace] = useState(() => !["1", "60", "720", "1440"].includes(grace));
 	const currentTarget = target?.session === session ? target : undefined;
 
 	const precheck = command.trim() ? { command, timeoutSeconds: Number(timeout) } : undefined;
@@ -117,12 +118,13 @@ export function WorkflowDialog({
 		name.trim() !== "" &&
 		prompt.trim() !== "" &&
 		validTrigger &&
+		(trigger.kind === "idle" || (/^\d+$/.test(grace) && Number(grace) >= 1 && Number(grace) <= 525_600)) &&
 		validCheck;
 	const dirty =
 		session !== edit?.session ||
 		command !== (edit?.definition?.precheck?.command ?? "") ||
 		timeout !== String(edit?.definition?.precheck?.timeoutSeconds ?? 60) ||
-		grace !== String(edit?.definition?.graceMinutes ?? (edit?.definition ? "" : 720)) ||
+		grace !== String(edit?.definition?.graceMinutes ?? DEFAULT_GRACE_MINUTES) ||
 		name !== (edit?.definition?.name ?? "") ||
 		prompt !== (original?.kind === "prompt" ? original.prompt : "") ||
 		JSON.stringify(trigger) !== initialTrigger.current;
@@ -142,7 +144,7 @@ export function WorkflowDialog({
 					trigger: definitionTrigger,
 					action: { kind: "prompt", prompt },
 					precheck,
-					graceMinutes: trigger.kind === "idle" || grace === "" ? undefined : Number(grace),
+					graceMinutes: trigger.kind === "idle" ? undefined : Number(grace),
 				},
 			},
 			ctx,
@@ -350,18 +352,13 @@ export function WorkflowDialog({
 															onChange={(event) => {
 																const value = event.target.value;
 																setCustomGrace(value === "custom");
-																if (value === "custom") {
-																	if (grace === "") setGrace("720");
-																} else setGrace(value);
+																if (value !== "custom") setGrace(value);
 															}}
 														>
 															<option value="720">12 hours</option>
 															<option value="60">1 hour</option>
 															<option value="1440">24 hours</option>
-															<option value="0">Off</option>
-															{edit?.definition && edit.definition.graceMinutes === undefined && (
-																<option value="">No limit (legacy)</option>
-															)}
+															<option value="1">1 minute</option>
 															<option value="custom">Custom</option>
 														</select>
 													</label>
@@ -371,7 +368,7 @@ export function WorkflowDialog({
 														<span>Grace (minutes)</span>
 														<input
 															type="number"
-															min={0}
+															min={1}
 															max={525600}
 															required
 															value={grace}
@@ -383,9 +380,7 @@ export function WorkflowDialog({
 											<p className={styles.hint}>
 												{trigger.kind === "idle"
 													? "No catch-up after downtime."
-													: grace === "0"
-														? "Skips missed runs."
-														: "On reconnect, consider only the newest missed run."}
+													: "At each minute tick, only the newest due slot within grace can run."}
 											</p>
 											<p className={styles.hint}>{TRIGGER_HINTS[trigger.kind]}</p>
 											<ErrorLine text={triggerError} />

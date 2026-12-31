@@ -17,3 +17,13 @@ it("requires exactly one supported action", () => {
 		assert.notEqual(checkValue(WorkflowDefinition, { ...definition, action: invalid }), undefined);
 	}
 });
+
+it("accepts positive grace, not Off", () => {
+	const definition = {
+		name: "Minute check",
+		trigger: { kind: "delay", minutes: 1 },
+		action: { kind: "prompt", prompt: "A prompt" },
+	};
+	assert.notEqual(checkValue(WorkflowDefinition, { ...definition, graceMinutes: 0 }), undefined);
+	assert.equal(checkValue(WorkflowDefinition, { ...definition, graceMinutes: 1 }), undefined);
+});

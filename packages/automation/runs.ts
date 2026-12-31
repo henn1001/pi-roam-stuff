@@ -2,7 +2,7 @@ import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ScheduleRow } from "./own.ts";
 import { everyText, ONCE } from "./slots.ts";
 
-export type RunKind = { kind: "slot"; due: EpochMs } | { kind: "now"; at: EpochMs };
+export type RunKind = { kind: "slot" | "now"; at: EpochMs };
 
 /** What a run asks the agent (English: prompts are never translated). */
 export function taskText(row: ScheduleRow): string {

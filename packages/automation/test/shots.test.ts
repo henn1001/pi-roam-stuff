@@ -45,6 +45,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { AutomationsPageKind, AutomationToolsKind } from "../contract.ts";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
+import { automationClock, nameAutomationTick } from "./fixtures/automation-clock.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SHOTS = process.env.AUTOMATION_SHOTS;
@@ -105,18 +106,20 @@ const NEWS_SCRIPT = [
 ];
 
 /** The third session's agent: a one-off follow-up on a review, due at once (the test's lead), then its answer. */
-const REVIEW_SCRIPT = [
+const reviewScript = (first: string) => [
 	script(
 		`return await ${TOOLS}schedule({ name: 'Review of PR #412', ` +
 			"prompt: 'Check whether Armin reviewed PR #412 and tell me what he asked for.', " +
-			"first: new Date(Date.now() + 1500).toISOString() });",
+			`first: ${JSON.stringify(first)} });`,
 	),
 	"I'll check back on PR #412's review once, shortly.",
 	"Armin approved PR #412 with two nits: a missing test for the empty list, and a typo in the changelog.",
 ];
 
-it("leaves the README's screenshots", BROWSER, async () => {
+it("leaves the README's screenshots", BROWSER, async (test) => {
 	const plugin = await pluginCopy();
+	await nameAutomationTick(plugin);
+	const clock = automationClock(test.mock);
 	const page = await openPage(
 		{
 			plugins: [plugin, TEST_MODEL_PROVIDER],
@@ -136,9 +139,11 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await sessionsAnswer(world, NEWS_SCRIPT);
 		const news = await newSession(world, "News desk");
 		await say(world, news, "Give me the morning news every day at 7, and a weekly dependency audit, paused for now");
-		await sessionsAnswer(world, REVIEW_SCRIPT);
+		await sessionsAnswer(world, reviewScript(new Date(clock.now + 1500).toISOString()));
 		const review = await newSession(world, "PR #412");
 		await say(world, review, "Check back on Armin's review of PR #412 in a bit");
+		await overview(world, (rows) => rows.length === 5);
+		await clock.nextTick();
 		const rows = await overview(
 			world,
 			(rows) => rows.length === 5 && rows.filter((row) => row.runs === 1 && row.lastAt > 0).length === 2,

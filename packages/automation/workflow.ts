@@ -75,7 +75,8 @@ export const WorkflowTarget = obj({
 	reachable: bool(),
 	shellAllowed: bool(),
 });
-const options = { graceMinutes: opt(int({ min: 0, max: 525_600 })), precheck: opt(Precheck) };
+export const DEFAULT_GRACE_MINUTES = 720;
+const options = { graceMinutes: opt(int({ min: 1, max: 525_600 })), precheck: opt(Precheck) };
 export const WorkflowDefinition = obj({ ...definitionFields, ...options, action: WorkflowAction });
 export const StoredDefinition = obj({ ...definitionFields, action: StoredAction });
 export type WorkflowDefinition = Static<typeof WorkflowDefinition>;

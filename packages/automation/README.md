@@ -27,7 +27,7 @@ Active runs, queued input, and active or ready Durable-managed work, including s
 
 ## Delivery and outcomes
 
-The server runs schedules without an open browser. For an enabled time-based schedule, it considers only the newest missed slot on restart or reconnect. New configured schedules default to **12 hours** of missed-run grace. A slot outside grace is skipped; **Off** disables downtime catch-up. Existing prompt schedules without a grace setting keep their prior behavior. Paused recurring schedules do not accumulate missed slots. After idle has no catch-up.
+The server checks for due schedules at each full minute while automatic work is enabled. A slot due at `00:01:05` can first run at `00:02:00`; it keeps `00:01:05` as its recorded due time. At each tick the scheduler considers only the newest unhandled slot for each time-based schedule. Grace is measured from the original due time: with **1 minute** of grace, this slot is eligible at `00:02:00` but expires at `00:03:00`. The minimum grace is **1 minute** and the default is **12 hours**. Paused recurring schedules do not accumulate missed slots. After idle is checked on the minute tick and has no catch-up.
 
 The scheduler skips archived sessions. Prompts are attributed to the plugin and queue as follow-ups when the conversation is busy. A run pins the main conversation and does not redirect to a different one if the target changes. A one-shot ends when its scheduled attempt settles; manual runs are separate. Recording an outcome sends no extra model input.
 
@@ -38,7 +38,7 @@ The scheduler skips archived sessions. Prompts are attributed to the plugin and 
 | Failed | A definite refusal prevented dispatch. |
 | Unknown | The scheduler cannot confirm the result of a precheck launch or prompt admission. It does not replay that attempt. |
 
-**Runs** shows scheduled, catch-up, and manual attempts, with the reason and available timing details. Only one run per automation may be in precheck or dispatch at a time; a manual request during that window returns Busy, and a timed slot due while running settles as **Skipped · Busy**. History is separate from the session transcript and retains up to 200 settled runs per automation for 30 days (including deleted automations while the session exists; purged when the session is deleted). Breadcrumbs connect the overview, automation details, and run details, with **Older** and **Newer** links between runs of the same automation. List views support arrow keys, Enter to open details, and Escape to return.
+**Runs** shows scheduled, catch-up, and manual attempts, with the reason and available timing details. Only one run per automation may be in precheck or dispatch at a time; a manual request during that window returns Busy, and a timed slot due while running settles as **Skipped · Busy**. History is separate from the session transcript. Automation retains up to 200 settled runs per automation for 30 days, including runs from deleted automations while their sessions exist. Cleanup runs at startup and hourly; cached summaries can remain visible until the next pass. Diagnostics expire after 30 days regardless of cleanup. Breadcrumbs connect the overview, automation details, and run details, with **Older** and **Newer** links between runs of the same automation. List views support arrow keys, Enter to open details, and Escape to return.
 
 ![Runs overview showing scheduled and catch-up attempts with source, timing, and outcome](docs/runs.png)
 

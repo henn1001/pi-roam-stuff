@@ -2,6 +2,11 @@ import { nextCron, parseCron } from "./cron.ts";
 import { NO_RUN, nextSlot } from "./slots.ts";
 import type { WorkflowTrigger } from "./workflow.ts";
 
+/** The current whole wall-clock minute, independent of timer callback latency. */
+export function minuteBoundary(at: number): number {
+	return Math.floor(at / 60_000) * 60_000;
+}
+
 /** Resolve a definition's initial deadline at save time. Idle deadlines come from worker observations. */
 export function firstWorkflowSlot(trigger: WorkflowTrigger, now: number): number {
 	switch (trigger.kind) {

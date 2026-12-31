@@ -36,7 +36,7 @@ import { automationPlugin } from "./plugin.ts";
 
 import { everyText, isDone } from "./slots.ts";
 import { DAYS, triggerFields } from "./trigger-presets.ts";
-import { WorkflowSettings, workflowOutcomeLabel } from "./workflow.ts";
+import { DEFAULT_GRACE_MINUTES, WorkflowSettings, workflowOutcomeLabel } from "./workflow.ts";
 import { WorkflowDialog } from "./workflow-editor.tsx";
 
 export const AutomationsView = automationPlugin.view("overview");
@@ -384,11 +384,7 @@ export function AutomationsPage() {
 													<dd>
 														{automation.workflow?.trigger.kind === "idle"
 															? "Not applicable"
-															: automation.workflow?.graceMinutes === 0
-																? "Off"
-																: automation.workflow?.graceMinutes === undefined
-																	? "Default"
-																	: `${automation.workflow.graceMinutes} min`}
+															: `${automation.workflow?.graceMinutes ?? DEFAULT_GRACE_MINUTES} min`}
 													</dd>
 												</dl>
 											</section>

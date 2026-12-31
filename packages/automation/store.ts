@@ -40,6 +40,7 @@ import { createPrecheckExecutor, type PrecheckTarget, precheckMachineIdentity } 
 import { type RunKind, taskText } from "./runs.ts";
 import { isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
 import {
+	DEFAULT_GRACE_MINUTES,
 	IDLE_REQUEST_PREFIX,
 	Occurrence,
 	Precheck,
@@ -51,7 +52,7 @@ import {
 	WorkflowOutcome,
 } from "./workflow.ts";
 import { runWorkflow } from "./workflow-runner.ts";
-import { firstWorkflowSlot, followingWorkflowSlot, idleRemaining } from "./workflow-time.ts";
+import { firstWorkflowSlot, followingWorkflowSlot, idleRemaining, minuteBoundary } from "./workflow-time.ts";
 
 /** A schedule's id as a column: a column takes no bounds (the schema's are the arguments'). */
 const ScheduleColumn = str<ScheduleId>();
@@ -165,8 +166,6 @@ const asWorkflow = (row: StoredRow): SavedWorkflow => {
 const DUE_WINDOW = OVERVIEW_MAX + 1;
 
 const RETENTION_MS = 30 * 86_400_000;
-// Recheck against wall-clock time after sleep or a clock change, even if the timer's monotonic deadline did not move.
-const CLOCK_POLL_MS = 5_000;
 
 /** Serves `AutomationStore` on `host`. */
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
@@ -386,7 +385,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					} catch (error) {
 						if (!ctx.abortSignal?.aborted) reportError("automation: run retention", error, ctx);
 					}
-					await sleep(60_000, ctx).catch((error) => {
+					await sleep(3_600_000, ctx).catch((error) => {
 						if (!ctx.abortSignal?.aborted) throw error;
 					});
 				}
@@ -401,24 +400,27 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				row.nextAt <= now &&
 				(retryAt.get(row.schedule) ?? 0) <= now);
 		const arm = (rows: readonly StoredRow[]) => {
-			clearTimeout(timer.value.handle);
-			const next = Math.min(
-				...[...recovering.value, ...rows]
-					.filter((row) => !running.has(row.schedule) && (row.workflow?.action.kind !== "command" || row.inFlight))
-					.map((row) => Math.max(row.inFlight ? 0 : row.nextAt, retryAt.get(row.schedule) ?? 0)),
-			);
-			if (Number.isFinite(next))
-				timer.value.handle = setTimeout(() => void wake(), Math.min(CLOCK_POLL_MS, Math.max(0, next - Date.now())));
+			const hasWork =
+				recovering.value.some((row) => !running.has(row.schedule)) ||
+				rows.some((row) => !running.has(row.schedule) && row.workflow?.action.kind !== "command");
+			if (!hasWork) {
+				clearTimeout(timer.value.handle);
+				timer.value.handle = undefined;
+			} else if (timer.value.handle === undefined) {
+				const now = Date.now();
+				timer.value.handle = setTimeout(tickAutomation, minuteBoundary(now) + 60_000 - now);
+			}
 		};
-		const wake = async () => {
+		async function tickAutomation() {
+			timer.value.handle = undefined;
 			const ctx = await live;
 			if (ctx.abortSignal?.aborted) return;
+			const tick = epochOf(minuteBoundary(Date.now()));
 			for (const row of [...recovering.value, ...due.value]) {
-				if (nowDue(row, Date.now()) && !running.has(row.schedule))
-					start(row, { kind: "slot", due: row.nextAt }, ctx);
+				if (nowDue(row, tick) && !running.has(row.schedule)) start(row, { kind: "slot", at: tick }, ctx);
 			}
 			arm(due.value);
-		};
+		}
 
 		const start = (row: StoredRow, kind: RunKind, ctx: Ctx<PiRoamPrincipal>) => {
 			if (running.has(row.schedule)) throw invalid("args", "automation: Busy");
@@ -436,7 +438,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						? `${IDLE_REQUEST_PREFIX}${uuidv7()}`
 						: uuidv7());
 			const startedAt = epochNow();
-			let slot = manual || idle ? undefined : epochOf(row.occurrence?.slot ?? latestSlot(row, startedAt));
+			let slot = manual || idle ? undefined : epochOf(row.occurrence?.slot ?? latestSlot(row, kind.at));
 			const summary: AutomationRun = {
 				id,
 				schedule: row.schedule,
@@ -447,7 +449,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				...(row.targetHostLabel ? { hostLabel: row.targetHostLabel } : {}),
 				source: manual
 					? "manual"
-					: slot !== undefined && (startedAt - slot > 1_000 || retryAt.has(row.schedule))
+					: slot !== undefined && (kind.at - slot >= 60_000 || retryAt.has(row.schedule))
 						? "catch-up"
 						: "scheduled",
 				slot,
@@ -549,7 +551,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						current.revision !== row.revision || manual
 							? current.nextAt
 							: idle
-								? epochOf(at + (outcome === "skip" ? 15_000 : 0))
+								? epochOf(minuteBoundary(at) + 60_000)
 								: epochOf(cadence(busySlot ?? slot ?? row.nextAt, at));
 
 					tx.update(
@@ -570,7 +572,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx);
 			const defer = async () => {
 				if (manual) return settle("failed", "Host unavailable");
-				retryAt.set(row.schedule, Date.now() + 15_000);
+				retryAt.set(row.schedule, minuteBoundary(Date.now()) + 60_000);
 				if (recovered) return;
 				if (!claimed && !idle) return;
 				await self.tx(async (tx) => {
@@ -587,14 +589,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						},
 					);
 				}, ctx);
-			};
-			const graceReason = () => {
-				if (slot === undefined || row.graceMinutes === undefined) return undefined;
-				if (row.graceMinutes === 0)
-					return summary.source === "catch-up" || recovered?.summary.source === "catch-up"
-						? "Catch-up disabled"
-						: undefined;
-				return Date.now() - slot > row.graceMinutes * 60_000 ? "Grace expired" : undefined;
 			};
 			const attempt = (async () => {
 				if (row.inFlight && !row.occurrence) {
@@ -629,6 +623,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						await settle(outcome === "unknown" ? "unknown" : "skip", `Precheck · ${outcome ?? "not recorded"}`);
 						return;
 					}
+				}
+				if (
+					slot !== undefined &&
+					!manual &&
+					kind.at - slot > (row.graceMinutes ?? DEFAULT_GRACE_MINUTES) * 60_000
+				) {
+					await settle("skip", "Grace expired");
+					return;
 				}
 				return runWorkflow(
 					row.session,
@@ -669,7 +671,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 										tx.update(
 											schedules,
 											{ schedule: row.schedule },
-											{ idleSince: epochNow(), nextAt: epochOf(Date.now() + 15_000) },
+											{ idleSince: epochNow(), nextAt: epochOf(kind.at + 60_000) },
 										);
 								}, ctx);
 								return false;
@@ -689,17 +691,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 									eligibleInput = mainInput;
 									return true;
 								}
-								const delay = !armed ? 15_000 : busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000);
-								tx.update(schedules, { schedule: row.schedule }, { nextAt: epochOf(now + delay) });
+								tx.update(schedules, { schedule: row.schedule }, { nextAt: epochOf(kind.at + 60_000) });
 								return false;
 							}, ctx);
 						},
 						claim: async (conversation) => {
-							const expired = graceReason();
-							if (expired) {
-								await settle("skip", expired);
-								return undefined;
-							}
 							if (recovered && row.occurrence) {
 								if (conversation === row.occurrence.conversation) return row.occurrence;
 								await settle("skip", "Pinned main conversation changed");
@@ -805,11 +801,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							}
 							if (!manual && row.precheck && !(await approved(row.session, row.approval, ctx))) {
 								await settle("skip", "Precheck approval or target changed");
-								return false;
-							}
-							const expired = recovered ? graceReason() : undefined;
-							if (expired) {
-								await settle("skip", expired);
 								return false;
 							}
 							if (await mark("dispatch")) return true;
@@ -949,8 +940,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				testPrecheck(session, actor, precheck, confirmed, ctx),
 			saveWorkflow: async ({ session, actor, schedule, definition, confirmed }, ctx) => {
 				const { precheck, graceMinutes: minutes, ...workflow } = definition;
-				const graceMinutes =
-					definition.trigger.kind === "idle" ? undefined : (minutes ?? (schedule === undefined ? 720 : undefined));
+				const graceMinutes = definition.trigger.kind === "idle" ? undefined : (minutes ?? DEFAULT_GRACE_MINUTES);
 				const approval = await approve(session, actor, precheck, confirmed, ctx);
 				const target = approval ?? (await location(session, ctx));
 				const targetHost = target?.machine;

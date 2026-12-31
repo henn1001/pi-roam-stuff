@@ -7,7 +7,7 @@ import { automationPlugin } from "./plugin.ts";
 import { IDLE_REQUEST_PREFIX, type IdleEvidence } from "./workflow.ts";
 
 /** A short lease keeps continuous observation alive between server checks, not after the last idle workflow stops. */
-export const IDLE_LEASE_MS = 35_000;
+export const IDLE_LEASE_MS = 120_000;
 
 export function observeIdle(host: FacetHost<PiRoamPrincipal>) {
 	const unavailable: IdleEvidence = { busy: true, idleFor: 0, mainInput: 0 };
