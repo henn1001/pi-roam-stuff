@@ -30,16 +30,3 @@ In Global Settings, open **Context reset**, select the message, edit it and choo
 Project and session Settings show the inherited **Context reset** setting. Choose **Override here** to copy and change it for that place and its descendants. The nearest setting applies; removing a local override restores inheritance. People need Editor to edit or make a setting; agents need Admin. The message can be empty or up to 100,000 characters.
 
 The reset writes the effective message into the conversation for the model. It is not secret. If the setting is disabled or unavailable to the session, the reset is refused rather than silently using another message.
-
-## Verification
-
-The isolated tests passed on Pi Roam 1.11.0 with headless Chromium 161.0.8219.4 at desktop and phone viewport sizes. They cover confirmation and cancellation, command scope, Settings inheritance, busy and racing submissions, receipt attribution, queued inputs, transcript retention, and history tools. The phone test uses an emulated viewport; it is not a native-phone test. No production Pi was modified by these tests.
-
-From the repository root, run the worker and plugin lifecycle tests, then the browser and faux-model tests:
-
-```sh
-npm test --workspace henn1001-context-reset
-CHROMIUM_BIN=/path/to/chromium node --test packages/context-reset/test/browser.test.mjs
-```
-
-The browser suite is skipped if `CHROMIUM_BIN` is not set. Tests use temporary Pi servers and a faux model.

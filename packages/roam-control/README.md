@@ -1,6 +1,6 @@
 # Roam Control
 
-Manage a Pi's sessions with an owner-authenticated HTTP API and the `pirocli.py` CLI. The plugin requires Pi Roam 1.10 and its sessions, coding and sign-in plugins. The CLI requires Python 3.11+ and `uv`; `uv` installs Typer and Rich from the script's inline dependencies.
+Manage a Pi's sessions with an owner-authenticated HTTP API and the `pirocli.py` CLI. Use the latest Pi Roam release with its sessions, coding, and sign-in plugins. The CLI requires Python 3.11+ and `uv`; `uv` installs Typer and Rich from the script's inline dependencies.
 
 ## Install and sign in
 

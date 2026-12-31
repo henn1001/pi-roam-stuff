@@ -1,11 +1,11 @@
 # Automation
 
-Automation schedules prompts in existing Pi Roam sessions. Enable the plugin from this repository's plugin source. It targets Pi Roam 1.10.0 and uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store or data from the former `henn1001.session-automation` plugin. The former data remains in place; schedules are not migrated. Disable duplicate schedules before enabling equivalent ones in this fork.
+Automation schedules prompts in existing Pi Roam sessions. Enable the plugin from this repository's plugin source on the latest Pi Roam release. Automation uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store or data from the former `henn1001.session-automation` plugin. The former data remains in place; schedules are not migrated. Disable duplicate schedules before enabling equivalent ones in this fork.
 
 ## Configure a workflow
 
 1. Owners open **Automations** from the Coding sidebar, then select **New automation** and choose an existing session. The session supplies the host and working folder. The **Automations** and **Runs** views have separate search and filters; select a row to open its details.
-2. Enter a prompt and choose a preset (Hourly, Daily, Weekdays, or Weekly), delay, custom interval, cron, or idle trigger. Hourly uses a 60-minute interval; the calendar presets use local time in the selected time zone.
+2. Enter a prompt and choose a trigger from the grouped schedule picker: **One-time** (**After a delay**), **Recurring** (**Hourly**, **Daily**, **Weekdays**, **Weekly**, **Fixed interval**, **Cron schedule**), or **Session activity** (**When the session goes idle**). Hourly uses a 60-minute interval; the calendar presets use local time in the selected time zone.
 3. Select **Save paused**, then **Resume** to enable the schedule. **Pause** prevents new automatic runs. **Run now** works while paused, bypasses the precheck, and does not move or consume the scheduled slot. Deleting a schedule stops new runs; it cannot withdraw an accepted prompt.
 
 You can also open a session's **Settings → Automations** to manage its workflows. Session Configure grants prompt-only management. Only a Pi owner with Use on the target machine can configure, test, or enable a precheck. Agent tools remain prompt-only. Disabling **Settings → Agent tools → Automation tools** does not stop schedules.
@@ -18,10 +18,10 @@ You can also open a session's **Settings → Automations** to manage its workflo
 
 | Trigger | Behavior |
 | --- | --- |
-| Once after a delay | The save time plus the configured minutes gives one absolute deadline. |
-| Repeating interval | Uses minutes from the schedule's deadline. If several slots pass during downtime, runs at most one catch-up and then schedules the next future slot. |
-| Cron | Five numeric fields: minute, hour, day of month, month, day of week (0 or 7 is Sunday). Supports lists, ranges, and steps on ranges or `*`. Use an IANA zone such as `Europe/Vienna`. A missing local minute is skipped; a repeated minute uses the earlier instant only. |
-| After idle | Waits for continuous idle across all conversations. Runs once per idle period. New main-conversation input or Continue re-arms the schedule; an After idle action cannot re-arm it. |
+| After a delay | The save time plus the configured minutes gives one absolute deadline. |
+| Fixed interval | Uses minutes from the schedule's deadline. If several slots pass during downtime, runs at most one catch-up and then schedules the next future slot. |
+| Cron schedule | Five numeric fields: minute, hour, day of month, month, day of week (0 or 7 is Sunday). Supports lists, ranges, and steps on ranges or `*`. Use an IANA zone such as `Europe/Vienna`. A missing local minute is skipped; a repeated minute uses the earlier instant only. |
+| When the session goes idle | Waits for continuous idle across all conversations. Runs once per idle period. New main-conversation input or Continue re-arms the schedule; an idle action cannot re-arm it. |
 
 Active runs, queued input, and active or ready Durable-managed work, including subagents and compaction, interrupt idle regardless of origin. Sleeping timers, provider-cache maintenance, and asynchronous extension hooks outside Durable do not. Background work can interrupt the countdown without re-arming it. A restart or observation gap resets the countdown, not the re-arm requirement. Activity during a gap may go unobserved. Interrupted dispatch reports **Unknown** and is not retried.
 
@@ -51,13 +51,3 @@ A precheck is an optional Bash command that gates an automatic prompt. For examp
 Prechecks run noninteractively on supported Linux machines (This device or a configured SSH host) in the session's working folder. They run as the machine's configured account with a clean environment and access to that account's files and network. Use read-only checks. This is not a sandbox: a timeout stops the command's process group, not services or children that detach. Do not detach or start services. The scheduler never falls back to a different machine. A lost reply after submission can mean the command ran; the scheduler records **Unknown** and sends no prompt.
 
 Approval binds the command and timeout to the session's host and folder. A move or SSH destination change invalidates approval. Diagnostics are owner-only and capped at 8 KiB each for stdout and stderr. Output is not inserted into a prompt or transcript.
-
-## Verify on Pi Roam 1.10.0
-
-The development workspace resolves Pi Roam 1.11.0. A workspace type check does not qualify 1.10.0. For runtime tests, copy this package to an isolated directory and resolve `@earendil-works/pi-roam` from the installed 1.10.0 release's `node_modules`. Run from the copied package with Node 26:
-
-```sh
-node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 'test/*.test.ts'
-```
-
-The tests use isolated Pi instances and faux models. Run the repository check with `npm run check` from the repository root. The optional browser suite requires `CHROMIUM_BIN` and `AUTOMATION_SHOTS`.
