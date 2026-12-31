@@ -1,0 +1,300 @@
+.screen {
+	block-size: 100%;
+	overflow: auto;
+	scrollbar-gutter: stable;
+	container-type: inline-size;
+}
+.page {
+	--line: var(--semantic-color-border-secondary);
+	--muted: var(--semantic-color-text-secondary);
+	padding: 16px clamp(12px, 2cqi, 28px) 28px;
+	font-size: 13px;
+}
+.page h1,
+.page h2,
+.page h3,
+.page p,
+.page dl,
+.page dd {
+	margin: 0;
+}
+.page h1 {
+	font-size: 19px;
+	font-weight: 650;
+	letter-spacing: -0.02em;
+	overflow-wrap: anywhere;
+}
+.page h2,
+.page h3 {
+	font-size: 13px;
+	font-weight: 620;
+}
+.hero,
+.toolbar,
+.tools,
+.detailHead,
+.crumbs,
+.titleLine,
+.actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.hero,
+.toolbar,
+.detailHead {
+	justify-content: space-between;
+}
+.hero {
+	margin-block-end: 8px;
+}
+.toolbar,
+.detailHead {
+	border-block-end: 1px solid var(--line);
+	margin-block-end: 10px;
+}
+.tools {
+	flex-wrap: nowrap;
+	margin-inline-start: auto;
+	padding-block-end: 4px;
+}
+.tools input {
+	inline-size: clamp(8rem, 45cqi, 16rem);
+}
+.tabs {
+	display: flex;
+	align-self: stretch;
+	align-items: stretch;
+}
+.tabs button {
+	border-radius: 0;
+	border-block-end: 2px solid transparent;
+	color: var(--muted);
+}
+.tabs button[aria-current="page"] {
+	border-block-end-color: currentColor;
+	color: inherit;
+}
+.filterButton {
+	min-block-size: 32px;
+	padding: 4px 10px;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.filterButton:hover,
+.filterButton[aria-expanded="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+.filterButton:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-halo);
+	outline-offset: 2px;
+}
+.filterButton[data-filtered] {
+	font-weight: 700;
+}
+.filters {
+	--line: var(--semantic-color-border-secondary);
+	inline-size: min(15rem, calc(100vw - 24px));
+	display: grid;
+	gap: 8px;
+	padding: 10px;
+	font-size: 13px;
+}
+.field {
+	display: grid;
+	min-inline-size: 0;
+	gap: 4px;
+}
+.field select {
+	min-inline-size: 0;
+	background: var(--semantic-color-background-canvas);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	color: inherit;
+	font: inherit;
+	padding: 4px;
+}
+.list {
+	overflow-x: auto;
+}
+.list table {
+	inline-size: 100%;
+	border-collapse: collapse;
+}
+.list th,
+.list td {
+	padding: 6px 10px;
+	text-align: start;
+	border-block-end: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+.list th {
+	font-size: 12px;
+	font-weight: 550;
+	color: var(--muted);
+}
+.list thead th:first-child {
+	inline-size: 36%;
+}
+.list thead th[aria-label="Actions"] {
+	inline-size: 1%;
+}
+.list .group th {
+	padding-block: 4px;
+	background: var(--semantic-color-background-fill-ghost-neutral);
+}
+.list [data-automation-row] td:last-child {
+	padding-block: 2px;
+}
+.row:hover,
+.row:focus-within {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+.title {
+	font: inherit;
+	font-weight: 600;
+	color: inherit;
+	text-align: start;
+	border: 0;
+	padding: 0;
+	background: none;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+.title:hover {
+	text-decoration: underline;
+}
+.hint,
+.empty {
+	color: var(--muted);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+.empty {
+	padding-block: 20px;
+}
+.mark {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 5px;
+	font-size: 12px;
+}
+.mark::before {
+	content: "";
+	align-self: center;
+	inline-size: 6px;
+	block-size: 6px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--dot, var(--muted));
+}
+.mark:is([data-tone="Active"], [data-tone="accepted"]) {
+	--dot: #60ad78;
+}
+.mark:is([data-tone="Paused"], [data-tone="catch-up"]) {
+	--dot: #be943f;
+}
+.mark:is([data-tone="running"], [data-tone="scheduled"]) {
+	--dot: var(--semantic-color-focus-halo);
+}
+.mark[data-chip] {
+	padding: 2px 7px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+}
+.detailHead {
+	padding-block-end: 4px;
+}
+.crumbs {
+	gap: 4px;
+	color: var(--muted);
+}
+.titleLine {
+	margin-block-end: 4px;
+}
+.titleLine h1 {
+	font-size: 22px;
+}
+.details,
+.config {
+	display: grid;
+	gap: 12px;
+	min-inline-size: 0;
+}
+.detailCards {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(15rem, 26%);
+	align-items: start;
+	gap: 16px;
+}
+.pair,
+.summary {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+.summary,
+.detailCard {
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	padding: 10px 12px;
+}
+.detailCard {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+.detailCard h2 {
+	margin-block-end: 6px;
+}
+.detailCard dl {
+	display: grid;
+	grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+	gap: 4px 12px;
+	margin-block: 6px;
+}
+.details dt {
+	color: var(--muted);
+}
+.detailCard pre {
+	margin: 6px 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.detailCard summary {
+	cursor: pointer;
+	margin-block-end: 6px;
+	font-weight: 600;
+}
+.list[data-recent] thead,
+.list[data-recent] td:nth-child(2) {
+	display: none;
+}
+.list[data-recent] td {
+	padding-inline: 3px;
+	font-size: 12px;
+}
+.list[data-recent] .mark {
+	white-space: nowrap;
+}
+@container (max-width: 760px) {
+	.detailCards {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@container (max-width: 510px) {
+	.pair {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.list th,
+	.list td {
+		padding-inline: 5px;
+	}
+	.tools {
+		margin-inline-start: 0;
+	}
+}

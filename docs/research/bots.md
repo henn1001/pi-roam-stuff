@@ -14,12 +14,7 @@ A dedicated **Bots** plugin for coordinator sessions that stay alive over time w
 
 ## Companion change: simplify Automation
 
-Today, [Automation](../../packages/automation/README.md) supports **Compact context** and **Reset context** only because bot sessions needed an idle reset timer.
-
-Once a dedicated Bots plugin owns idle context reset / rollover, Automation only needs two action types:
-
-1. **Prompt** — send a prompt to the session.
-2. **Bash command (+ args)** — run a command on the host where the session runs (which can invoke arbitrary operations via [Roam Control](../../packages/roam-control/README.md)).
+[Automation](../../packages/automation/README.md) schedules prompts with optional shell prechecks and no longer schedules **Compact context** or **Reset context**. Bots owns its idle context rollover when implemented.
 
 ## Reference: `howaboua-agent-stuff/plugins/bots` (`roam-dev`)
 

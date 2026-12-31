@@ -18,10 +18,10 @@ Statuses:
 - **App launcher** — [App launcher](../packages/app-launcher/README.md) opens a local session folder in a configured Linux host app.
 - **Session API and CLI** — [Roam Control](../packages/roam-control/README.md) manages sessions through an owner-authenticated HTTP API and CLI.
 - **Ask the user** — Built into Pi Roam (`pi__things__workspace__ask`). No custom plugin needed. See [Ask user decision](decisions/ask-user.md) for the input limits and historical bug workaround.
+- **Session automation** — [Automation](../packages/automation/README.md) schedules prompts in existing sessions with optional Linux prechecks, missed-run grace, and run history.
 
 ### Partial
 
-- **Session automation** — [Automation](../packages/automation/README.md) supports cron, one-shot delay, and idle triggers in existing sessions. Actions are prompt, compact, and reset (when Context Reset is enabled). Direction: simplify to **prompt** and **bash command (+ args)** once idle reset moves into the Bots plugin (see [Bots](research/bots.md) and [Scheduled automation](research/scheduled-automation.md)).
 - **Worktrees** — Git worktrees can be created manually and passed to a session or subagent, and Pi Roam can review the checkout. Missing: integrated create, list, open, and remove flows. See [Git and worktrees](research/git-and-worktrees.md). Directory leads: [Worktree option](https://github.com/KaviiSuri/pi-jama/tree/main/plugins/worktree), [Worktrees (jbcode)](https://github.com/codecorsair/pi-roam-worktrees), [Git workspaces](https://github.com/jbly-dev/pi-roam-plugins/tree/main/workspaces).
 - **Multi-repo projects** — Sessions can target individual checkouts, and Changes reviews one repo at a time. Missing: project-level management and cross-repo review. See [Git and worktrees](research/git-and-worktrees.md). Directory leads: [Worktrees (mtgr)](https://github.com/Mt1Gr/agents-native-slopware/tree/main/pi-roam/plugins/worktrees), [Projects](https://github.com/thelaggingway/pi-roam-plugins/tree/main/projects).
 
@@ -50,6 +50,5 @@ Statuses:
   - [Git and worktrees](research/git-and-worktrees.md) — worktree lifecycle and multi-repo project management.
   - [Quick chats](research/quick-chats.md) — dedicated **Chats** sidebar section for ad-hoc, project-less conversations.
   - [Sandboxing](research/sandboxing-plugin.md) — microVM isolation (`badlogic/pi-roam-gondolin`) and alternative boundaries.
-  - [Scheduled automation](research/scheduled-automation.md) — simplifying Automation to prompt + bash command (+ args).
   - [Subagent profiles](research/subagent-profiles.md) — reusable delegation bundles mapped against `spawn`.
   - [Voice](research/voice.md) — compares `badlogic/pi-roam-voice` and `howaboua/live-voice`.

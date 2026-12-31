@@ -1,44 +1,56 @@
 # Automation
 
-Automation schedules prompts and context commands in existing Pi Roam sessions. Enable the plugin from this repository's plugin source. It targets Pi Roam 1.10.0 and uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store or data from the former `henn1001.session-automation` plugin. The former data remains in place; schedules are not migrated. Disable duplicate schedules before enabling equivalent ones in this fork.
+Automation schedules prompts in existing Pi Roam sessions. Enable the plugin from this repository's plugin source. It targets Pi Roam 1.10.0 and uses a separate plugin ID and schedule store from the [reference automation plugin](https://github.com/badlogic/pi-roam-automation), forked at `be4e7e70fc0f2ed88dc0c446ceede2f53ea1a6bd` under the MIT license. It does not import the reference store or data from the former `henn1001.session-automation` plugin. The former data remains in place; schedules are not migrated. Disable duplicate schedules before enabling equivalent ones in this fork.
 
 ## Configure a workflow
 
-1. Owners open **Automations** from the Coding sidebar, then select **New automation** and choose an existing session. The page lists automations across sessions with their trigger, status, and last outcome. Select a workflow's name to edit it or use its row menu to manage it.
-2. Choose one action: **Send prompt**, **Compact context**, or **Reset context** when Context Reset is enabled. Choose a preset (Hourly, Daily, Weekdays, or Weekly) or configure a delay, custom interval, cron expression, or idle trigger. Hourly uses a 60-minute interval; the calendar presets use the selected local time and time zone.
-3. New automations start paused. Select **Resume** to enable them. **Pause** prevents new occurrences. Editing an automation does not change the conversation or action of an occurrence in flight. Deleting it does not withdraw work already accepted.
+1. Owners open **Automations** from the Coding sidebar, then select **New automation** and choose an existing session. The session supplies the host and working folder. The **Automations** and **Runs** views have separate search and filters; select a row to open its details.
+2. Enter a prompt and choose a preset (Hourly, Daily, Weekdays, or Weekly), delay, custom interval, cron, or idle trigger. Hourly uses a 60-minute interval; the calendar presets use local time in the selected time zone.
+3. Select **Save paused**, then **Resume** to enable the schedule. **Pause** prevents new automatic runs. **Run now** works while paused, bypasses the precheck, and does not move or consume the scheduled slot. Deleting a schedule stops new runs; it cannot withdraw an accepted prompt.
 
-You can also open a session's **Settings → Automations** to manage that session's workflows. Both editors require Configure on the target session, independent of write access to the inherited tool switches. Use **Settings → Agent tools → Automation tools** to control agent access. Disabling those tools does not stop existing schedules.
+You can also open a session's **Settings → Automations** to manage its workflows. Session Configure grants prompt-only management. Only a Pi owner with Use on the target machine can configure, test, or enable a precheck. Agent tools remain prompt-only. Disabling **Settings → Agent tools → Automation tools** does not stop schedules.
+
+![Automations overview listing active, paused, and done schedules grouped by state](docs/automations.png)
+
+![New automation split editor with weekly schedule, time zone, missed-run grace, and optional precheck](docs/editor.png)
+
+**Before upgrading:** Delete scheduled Compact and Reset jobs. The new scheduler refuses any leftover command schedule. Interactive Compact and Reset stay available.
 
 | Trigger | Behavior |
 | --- | --- |
 | Once after a delay | The save time plus the configured minutes gives one absolute deadline. |
 | Repeating interval | Uses minutes from the schedule's deadline. If several slots pass during downtime, runs at most one catch-up and then schedules the next future slot. |
-| Cron | Five numeric fields: minute, hour, day of month, month, day of week (0 or 7 is Sunday). Supports lists, ranges, and steps on ranges or `*`. Use an IANA zone such as `Europe/Vienna`. A missing local minute is skipped; a repeated minute uses the earlier instant only. Downtime catch-up is limited to one occurrence. |
+| Cron | Five numeric fields: minute, hour, day of month, month, day of week (0 or 7 is Sunday). Supports lists, ranges, and steps on ranges or `*`. Use an IANA zone such as `Europe/Vienna`. A missing local minute is skipped; a repeated minute uses the earlier instant only. |
 | After idle | Waits for continuous idle across all conversations. Runs once per idle period. New main-conversation input or Continue re-arms the schedule; an After idle action cannot re-arm it. |
 
 Active runs, queued input, and active or ready Durable-managed work, including subagents and compaction, interrupt idle regardless of origin. Sleeping timers, provider-cache maintenance, and asynchronous extension hooks outside Durable do not. Background work can interrupt the countdown without re-arming it. A restart or observation gap resets the countdown, not the re-arm requirement. Activity during a gap may go unobserved. Interrupted dispatch reports **Unknown** and is not retried.
 
 ## Delivery and outcomes
 
-The server runs schedules without an open browser. It skips archived sessions and removes schedules for deleted sessions when it checks them. Disabling the plugin stops future dispatch; it does not retract deliveries.
+The server runs schedules without an open browser. For an enabled time-based schedule, it considers only the newest missed slot on restart or reconnect. New configured schedules default to **12 hours** of missed-run grace. A slot outside grace is skipped; **Off** disables downtime catch-up. Existing prompt schedules without a grace setting keep their prior behavior. Paused recurring schedules do not accumulate missed slots. After idle has no catch-up.
 
-Each occurrence pins the action and the session’s main conversation. If the main conversation changes before dispatch, the scheduler does not redirect the action. Prompts are attributed to the plugin and queue as follow-ups when the conversation is busy. **Compact context** accepts optional instructions. Confirm unattended reset before saving a new **Reset context** action.
-
-The overview and session Settings show the schedule state and last dispatch outcome:
+The scheduler skips archived sessions. Prompts are attributed to the plugin and queue as follow-ups when the conversation is busy. A run pins the main conversation and does not redirect to a different one if the target changes. A one-shot ends when its scheduled attempt settles; manual runs are separate. Recording an outcome sends no extra model input.
 
 | Outcome | Meaning |
 | --- | --- |
-| Accepted | Durable admitted the prompt, compaction task, or reset write. The work may still be queued. This does not confirm a turn finished or context changed. |
-| Skipped | The session or pinned target was unavailable for dispatch. |
-| Failed | The scheduled action was refused, for example because its provider was disabled. |
-| Unknown | The scheduler could not confirm admission. An interruption after recording dispatch intent can cause this even if the worker call did not start. The scheduler does not retry that occurrence. |
+| Accepted | Pi Roam admitted the prompt. It may still be queued. |
+| Skipped | A precheck did not pass, the target changed, or the scheduled slot was no longer eligible. |
+| Failed | A definite refusal prevented dispatch. |
+| Unknown | The scheduler cannot confirm the result of a precheck launch or prompt admission. It does not replay that attempt. |
 
-A one-shot schedule is done when its dispatch settles. Timed schedules can dispatch again while previously accepted work is pending. Use **After idle** to wait for tracked session work to finish and a full idle interval to pass. Recording outcomes sends no extra model input.
+**Runs** shows scheduled, catch-up, and manual attempts, with the reason and available timing details. Only one run per automation may be in precheck or dispatch at a time; a manual request during that window returns Busy, and a timed slot due while running settles as **Skipped · Busy**. History is separate from the session transcript and retains up to 200 settled runs per automation for 30 days (including deleted automations while the session exists; purged when the session is deleted). Breadcrumbs connect the overview, automation details, and run details, with **Older** and **Newer** links between runs of the same automation. List views support arrow keys, Enter to open details, and Escape to return.
 
-Only registered worker commands can run. Settings cannot invoke browser command callbacks, run shell commands, create sessions, or target another session. Disabling a provider leaves its action visible so it can be replaced or its schedule removed. It does not withdraw work already accepted. Development-only multi-action workflows are not migrated.
+![Runs overview showing scheduled and catch-up attempts with source, timing, and outcome](docs/runs.png)
 
-The optional agent tools (`henn1001__automation__tools`) still create and manage single-prompt schedules in the calling session only. They do not manage settings workflows. The owner overview controls remain available for those tool schedules.
+![Run detail view with outcome, scheduled and actual start times, elapsed time, conversation link, and precheck diagnostics](docs/run-detail.png)
+
+## Precheck
+
+A precheck is an optional Bash command that gates an automatic prompt. For example, `test -f ./review-needed` only sends the prompt when the marker exists. Exit `0` passes; nonzero, timeout, or a launch error prevents the prompt. Default timeout: 60 seconds. **Test precheck** runs the draft command after confirmation; it does not send a prompt or change the schedule. **Run now** bypasses the check.
+
+Prechecks run noninteractively on supported Linux machines (This device or a configured SSH host) in the session's working folder. They run as the machine's configured account with a clean environment and access to that account's files and network. Use read-only checks. This is not a sandbox: a timeout stops the command's process group, not services or children that detach. Do not detach or start services. The scheduler never falls back to a different machine. A lost reply after submission can mean the command ran; the scheduler records **Unknown** and sends no prompt.
+
+Approval binds the command and timeout to the session's host and folder. A move or SSH destination change invalidates approval. Diagnostics are owner-only and capped at 8 KiB each for stdout and stderr. Output is not inserted into a prompt or transcript.
 
 ## Verify on Pi Roam 1.10.0
 

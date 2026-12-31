@@ -1,6 +1,5 @@
 import {
 	type Ctx,
-	contribute,
 	defineFacet,
 	forbidden,
 	invalid,
@@ -18,9 +17,7 @@ import {
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { ScheduledCommands } from "../automation/command-contract.ts";
 import { ContextReset } from "./own.ts";
-import { contextReset } from "./plugin.ts";
 import { ResetSettings } from "./settings.ts";
 
 function resetOperation(self: Pick<StoreSelf<PiRoamPrincipal>, "registry">) {
@@ -67,25 +64,6 @@ function resetOperation(self: Pick<StoreSelf<PiRoamPrincipal>, "registry">) {
 
 export default defineFacet((host, self) => {
 	thingHarness(self, ResetSettings, () => ({}));
-	contribute(host, contextReset.id("scheduled-command"), (self) => {
-		const reset = resetOperation(self);
-		self.contribute(ScheduledCommands, {
-			description: {
-				id: contextReset.id("reset"),
-				version: 1,
-				label: "Reset context",
-				confirm:
-					"Allow this workflow to reset the main conversation without asking each time? The transcript is kept.",
-			},
-			validate: (argument) => argument === undefined,
-			dispatch: async (conversation, _, ctx) => {
-				const result = await reset.submit(conversation, ctx);
-				if (result.submission !== undefined) return { outcome: "accepted" };
-				if (result.skip !== undefined) return { outcome: "skip", reason: result.skip };
-				return { outcome: "failed", reason: result.failed };
-			},
-		});
-	});
 	host.serve(
 		ContextReset,
 		(_params, _principal, _admitted, self) => {

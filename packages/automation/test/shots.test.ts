@@ -1,7 +1,6 @@
 // The README's screenshots, from a real Pi Roam server with this plugin and a faux model: three sessions' agents make
-// five schedules (one runs at once and is answered, one is paused, a one-off reminder in two hours, a one-off follow-up
-// that ran and is done), then the Automations tab, the create and edit dialog, the follow-up's sheet on a desktop, the
-// reminder's on a phone, and the session the tweets' run arrived in. A browser test: it runs only with
+// five schedules, then the Automations list, split editor, in-pane details on desktop and phone, and the session
+// that received a scheduled prompt. A browser test: it runs only with
 // `CHROMIUM_BIN` and `AUTOMATION_SHOTS` naming the folder the PNGs go to (`docs/`).
 
 import assert from "node:assert/strict";
@@ -57,8 +56,8 @@ const BROWSER = {
 		process.env.CHROMIUM_BIN === undefined ? "no CHROMIUM_BIN" : SHOTS === undefined ? "no AUTOMATION_SHOTS" : false,
 };
 
-/** A desktop smaller than the testing default: the README's images stay readable at GitHub's width. */
-const DESKTOP: Viewport = { width: 1100, height: 720, phone: false };
+/** Wide enough to catch an accidental return to the centered, narrow table layout. */
+const DESKTOP: Viewport = { width: 1600, height: 900, phone: false };
 
 /** A code mode answer running `code`. */
 function script(code: string): string {
@@ -144,8 +143,9 @@ it("leaves the README's screenshots", BROWSER, async () => {
 			world,
 			(rows) => rows.length === 5 && rows.filter((row) => row.runs === 1 && row.lastAt > 0).length === 2,
 		);
-		const manage = (name: string) =>
-			`[data-automation-row="${rows.find((row) => row.name === name)!.schedule}"] [data-automation-manage]`;
+		const openDetails = (name: string) => `[data-detail-row="${rows.find((row) => row.name === name)!.schedule}"]`;
+		const heading = (name: string) =>
+			`document.querySelector("#automations-heading")?.textContent === ${JSON.stringify(name)}`;
 
 		await sharp(b, DESKTOP);
 		await b.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
@@ -165,12 +165,12 @@ it("leaves the README's screenshots", BROWSER, async () => {
 			0,
 		);
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 13h")`);
-		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("once, in 2h")`);
+		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("in 2h")`);
 		await b.wait(`document.querySelector("[data-automation-done]") !== null`);
+		assert.ok((await b.box("[data-automation-row]")).width > 1050, "table uses the wide pane");
 		await shot(b, "1-automations");
-		await b.evaluate(
-			`Array.from(document.querySelectorAll("button")).find(b => b.textContent === "New automation").click()`,
-		);
+		await checkFilterDismissal(b);
+		await press(b, "New automation");
 		const dialog = "[data-automation-editor]";
 		await b.wait(`document.querySelector('${dialog} select')?.options.length > 1`);
 		await b.type(`${dialog} input[id$="-name"]`, "Release check");
@@ -186,7 +186,8 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		assert.equal(created?.paused, true);
 		assert.deepEqual(created?.workflow?.action, { kind: "prompt", prompt: "Check the release checklist." });
 		assert.equal(created?.workflow?.trigger.kind, "cron");
-		await b.click(`[data-automation-row="${created?.schedule}"] button`);
+		await b.click(`[data-automation-manage="${created?.schedule}"]`);
+		await chooseMenuItem(b, "Edit automation");
 		await b.wait(`document.querySelector("${dialog}")?.textContent.includes("Edit automation")`);
 		assert.equal(
 			await b.evaluate(`document.querySelector('${dialog} select:has(option[value="weekly"])').value`),
@@ -211,13 +212,69 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.click(editedMenu);
 		await chooseMenuItem(b, "Pause");
 		await overview(world, (rows) => rows.some((row) => row.schedule === edited?.schedule && row.paused));
-
-		await b.click(manage("Review of PR #412"));
-		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
-		await b.settled("[data-automation-sheet]");
-		await shot(b, "3-details");
+		await b.click(`[data-detail-row="${edited?.schedule}"]`);
+		await b.wait(heading("Release check updated"));
+		await b.wait(
+			`document.querySelector("[data-automation-section]")?.textContent.includes("Check the release checklist.")`,
+		);
 		await b.escape();
-		await b.wait(`document.querySelector("[data-automation-sheet]") === null`);
+		await b.wait(heading("Automations"));
+
+		await b.click(openDetails("Review of PR #412"));
+		await b.wait(heading("Review of PR #412"));
+		await b.escape();
+		await b.wait(heading("Automations"));
+		const overviewLayout = async () =>
+			Promise.all(
+				[
+					"[data-automation-section] header button",
+					'[aria-label="Automation views"]',
+					"#automation-search",
+					"[data-automation-section] table",
+				].map(async (selector) => {
+					const { x, y, width } = await b.box(selector);
+					return { x, y, width };
+				}),
+			);
+		const automationsLayout = await overviewLayout();
+		await press(b, "Runs");
+		await b.wait(heading("Runs"));
+		await b.wait(`document.querySelector('[aria-label="Search runs"]')`);
+		await b.wait(`document.querySelectorAll('[data-detail-row]').length === 2`);
+		assert.deepEqual(
+			await overviewLayout(),
+			automationsLayout,
+			"switching views keeps the controls and table aligned",
+		);
+		await shot(b, "5-runs");
+		await checkFilterDismissal(b);
+		await press(b, "New automation");
+		await b.wait(`document.querySelector('${dialog} select')?.options.length > 1`);
+		await select(b, `${dialog} select`, review);
+		const command = `${dialog} textarea[id$="-command"]`;
+		await b.wait(`document.querySelector(${JSON.stringify(command)})?.disabled === false`);
+		await b.type(command, "echo confirmation-fixture");
+		await press(b, "Test precheck…");
+		const confirm = "[data-things-confirm]";
+		await b.wait(`document.querySelector('${confirm}')?.textContent.includes('Test the precheck?')`);
+		await b.click("[data-things-confirm-cancel]");
+		await b.wait(`document.querySelector('${confirm}') === null`);
+		assert.equal(await b.evaluate(`document.querySelector('${dialog} pre') === null`), true);
+		await press(b, "Test precheck…");
+		await b.click("[data-things-confirm-go]");
+		await b.wait(`document.querySelector('${dialog} pre')?.textContent.trim() === 'confirmation-fixture'`);
+		await press(b, "Cancel");
+		await b.wait(`document.querySelector('${confirm}')?.textContent.includes('Discard unsaved changes?')`);
+		await b.click("[data-things-confirm-cancel]");
+		await b.wait(`document.querySelector('${confirm}') === null`);
+		assert.equal(
+			await b.evaluate(`document.querySelector(${JSON.stringify(command)}).value`),
+			"echo confirmation-fixture",
+		);
+		await press(b, "Cancel");
+		await b.click("[data-things-confirm-go]");
+		await b.wait(`document.querySelector('${dialog}') === null`);
+		await b.wait(heading("Runs"));
 
 		await sharp(b, PHONE);
 		await b.reload();
@@ -225,21 +282,29 @@ it("leaves the README's screenshots", BROWSER, async () => {
 		await b.settled("[data-coding-drawer]");
 		await b.click("[data-coding-drawer] [data-automation-nav]");
 		await b.wait(`document.querySelector("[data-coding-drawer]") === null`);
-		await b.click(manage("Call the dentist"));
-		await b.wait(`document.querySelector("[data-automation-sheet]") !== null`);
-		await b.settled("[data-automation-sheet]");
-		await shot(b, "4-details-phone", await phoneClip(b));
+		await b.click(openDetails("Call the dentist"));
+		await b.wait(heading("Call the dentist"));
+		assert.equal(await b.evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), true);
+		await shot(b, "4-details-phone");
 
 		await sharp(b, DESKTOP);
 		await page.open("/?app=pi.coding.app");
 		await b.click("[data-automation-nav]");
-		await b.click(manage("Tweets from @badlogicgames"));
+		await b.click(openDetails("Tweets from @badlogicgames"));
+		await b.wait(heading("Tweets from @badlogicgames"));
+		await shot(b, "3-details");
+		await press(b, "All runs →");
+		await b.wait(heading("Runs"));
+		await b.wait(`document.querySelectorAll('[data-detail-row]').length === 1`);
+		await b.click('[data-detail-row]:not([data-detail-row=""])');
+		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("Actual start")`);
+		await shot(b, "6-run-detail");
 		await b.evaluate(
-			`Array.from(document.querySelectorAll("[data-automation-sheet] button")).find(b => b.textContent === "Open session").click()`,
+			`Array.from(document.querySelectorAll("[data-automation-section] a")).find(a => a.textContent.trim() === "Open session").click()`,
 		);
 		await b.wait(`document.body.textContent.includes("Nothing that needs an answer from you.")`);
 		await b.wait(`document.body.textContent.includes("Schedule: Tweets from @badlogicgames")`);
-		await shot(b, "5-run");
+		await shot(b, "7-session");
 
 		const tools = await page.server.host.get(OneThing, { kind: AutomationToolsKind.name }, context);
 		const thing = await until(tools.thing, (id) => id !== "", within("the Automation tools", context));
@@ -348,8 +413,23 @@ async function sharp(b: Browser, viewport: Viewport): Promise<void> {
 	});
 }
 
-/** A part of the page, in CSS pixels. */
-type Clip = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+async function checkFilterDismissal(b: Browser): Promise<void> {
+	const open = `document.querySelector('[data-automation-filters]')`;
+	await press(b, "Filters");
+	await b.wait(open);
+	await b.escape();
+	await b.wait(`!${open}`);
+	await press(b, "Filters");
+	await b.wait(open);
+	await b.click("#automation-search");
+	await b.wait(`!${open}`);
+}
+
+async function press(b: Browser, label: string): Promise<void> {
+	const button = `Array.from(document.querySelectorAll('button')).find(item => item.textContent.trim() === ${JSON.stringify(label)} && item.offsetWidth > 0)`;
+	await b.wait(button);
+	await b.evaluate(`${button}.click()`);
+}
 
 async function chooseMenuItem(b: Browser, label: string): Promise<void> {
 	const item = `Array.from(document.querySelectorAll('[role="menuitem"]')).find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
@@ -364,17 +444,10 @@ async function select(b: Browser, selector: string, value: string): Promise<void
 	);
 }
 
-/** The phone's screen from its top to a little below the sheet's buttons. */
-async function phoneClip(b: Browser): Promise<Clip> {
-	const sheet = await b.box("[data-automation-sheet]");
-	return { x: 0, y: 0, width: PHONE.width, height: sheet.y + sheet.height + 32 };
-}
-
-/** Saves the page (or its part `clip`) as `<name>.png` in `AUTOMATION_SHOTS`. */
-async function shot(b: Browser, name: string, clip?: Clip): Promise<void> {
+/** Saves the viewport as `<name>.png` in `AUTOMATION_SHOTS`. */
+async function shot(b: Browser, name: string): Promise<void> {
 	const { data } = (await b.call("Page.captureScreenshot", {
 		format: "png",
-		...(clip === undefined ? {} : { clip: { ...clip, scale: 1 } }),
 	})) as { readonly data: string };
 	await writeFile(join(SHOTS!, `${name}.png`), Buffer.from(data, "base64"));
 }

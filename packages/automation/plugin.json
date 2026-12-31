@@ -5,5 +5,5 @@
 	"title": "Automation",
 	"description": "Schedules that wake a session's agent on a timer: the agent sets them up, each run's input is the schedule's task, its answer the report.",
 	"icon": "calendar_month",
-	"requires": ["pi.harness", "pi.sessions", "pi.coding"]
+	"requires": ["pi.harness", "pi.sessions", "pi.coding", "pi.environments"]
 }

@@ -1,4 +1,4 @@
-import { allow, constant, deny, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { allow, constant, deny, type FacetHost, forbidden, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AutomationStore } from "./own.server.ts";
 import { WorkflowSettings } from "./workflow.ts";
@@ -7,14 +7,17 @@ import { WorkflowSettings } from "./workflow.ts";
 export function serveWorkflowSettings(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		WorkflowSettings,
-		({ session }, _principal, _admitted, self) => {
+		({ session }, principal, _admitted, self) => {
+			if (principal.kind !== "person") throw forbidden("automation: person required");
+			const actor = principal.person;
 			const store = self.get(AutomationStore, {});
 			return {
 				list: (_, ctx) => store.workflows({ session }, ctx),
-				commands: (_, ctx) => store.commands({ session }, ctx),
-				save: (input, ctx) => store.saveWorkflow({ ...input, session }, ctx),
-				enable: (input, ctx) => store.enableWorkflow({ ...input, session }, ctx),
-				remove: (input, ctx) => store.removeWorkflow({ ...input, session }, ctx),
+				target: (_, ctx) => store.target({ session, actor }, ctx),
+				testPrecheck: (input, ctx) => store.testPrecheck({ ...input, session, actor }, ctx),
+				save: (input, ctx) => store.saveWorkflow({ ...input, session, actor }, ctx),
+				enable: (input, ctx) => store.enableWorkflow({ ...input, session, actor }, ctx),
+				remove: (input, ctx) => store.removeWorkflow({ ...input, session, actor }, ctx),
 			};
 		},
 		{

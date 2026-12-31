@@ -17,8 +17,8 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { AdmissionOutcome, CommandDescription, CommandSelection } from "./command-contract.ts";
+import { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
+import { AdmissionOutcome, CommandSelection } from "./command-contract.ts";
 import { automationPlugin } from "./plugin.ts";
 
 /** Shared limits for both settings workflows and the original schedule tools. */
@@ -48,7 +48,8 @@ export type WorkflowTrigger = Static<typeof WorkflowTrigger>;
 
 /** The current action vocabulary. Keep the tag in storage and in occurrence snapshots. */
 const PromptAction = obj({ kind: lit("prompt"), prompt: str({ min: 1, max: PROMPT_MAX }) });
-export const WorkflowAction = union([PromptAction, obj({ kind: lit("command"), command: CommandSelection })]);
+export const WorkflowAction = PromptAction;
+const StoredAction = union([PromptAction, obj({ kind: lit("command"), command: CommandSelection })]);
 export type WorkflowAction = Static<typeof WorkflowAction>;
 
 /** Session comes from the admitted settings object, never from the definition. */
@@ -56,7 +57,27 @@ const definitionFields = {
 	name: str({ min: 1, max: NAME_MAX }),
 	trigger: WorkflowTrigger,
 };
-export const WorkflowDefinition = obj({ ...definitionFields, action: WorkflowAction });
+export const Precheck = obj({ command: str({ min: 1, max: 20_000 }), timeoutSeconds: int({ min: 1, max: 600 }) });
+export type Precheck = Static<typeof Precheck>;
+export const PrecheckDiagnostics = obj({
+	outcome: oneOf("pass", "nonzero", "timeout", "launch-error", "unsupported", "offline", "denied", "unknown"),
+	exitCode: opt(int()),
+	stdout: opt(str()),
+	stderr: opt(str()),
+	stdoutTruncated: opt(bool()),
+	stderrTruncated: opt(bool()),
+});
+export type PrecheckDiagnostics = Static<typeof PrecheckDiagnostics>;
+export const WorkflowTarget = obj({
+	host: str(),
+	hostLabel: opt(str()),
+	folder: str(),
+	reachable: bool(),
+	shellAllowed: bool(),
+});
+const options = { graceMinutes: opt(int({ min: 0, max: 525_600 })), precheck: opt(Precheck) };
+export const WorkflowDefinition = obj({ ...definitionFields, ...options, action: WorkflowAction });
+export const StoredDefinition = obj({ ...definitionFields, action: StoredAction });
 export type WorkflowDefinition = Static<typeof WorkflowDefinition>;
 
 /** A definition saved for an existing session. The session itself is fixed by the settings reference. */
@@ -79,7 +100,8 @@ export const WorkflowSettings = automationPlugin.remote("settings", {
 	admission: obj({}),
 	methods: {
 		list: method(obj({}), arr(SavedWorkflow)),
-		commands: method(obj({}), arr(CommandDescription)),
+		target: method(obj({}), WorkflowTarget),
+		testPrecheck: method(obj({ precheck: Precheck, confirmed: bool() }), PrecheckDiagnostics),
 		save: method(
 			obj({ schedule: opt(ScheduleId), definition: WorkflowDefinition, confirmed: opt(bool()) }),
 			SavedWorkflow,
@@ -87,7 +109,7 @@ export const WorkflowSettings = automationPlugin.remote("settings", {
 		enable: method(obj({ schedule: ScheduleId, enabled: bool() }), SavedWorkflow),
 		remove: method(obj({ schedule: ScheduleId }), nul()),
 	},
-	ticks: { configure: { gives: ["list", "commands", "save", "enable", "remove"] } },
+	ticks: { configure: { gives: ["list", "target", "testPrecheck", "save", "enable", "remove"] } },
 });
 
 /** Admission request IDs carry this tag for After idle prompts, not for timed prompts. */
@@ -104,11 +126,13 @@ export const PromptWorker = automationPlugin.remote("prompt-worker", {
 	admission: obj({}),
 	methods: {
 		idle: method(obj({}), IdleEvidence),
+		location: method(obj({}), union([Location, nul()])),
 		main: method(obj({}), union([ConversationKey, nul()])),
 		send: method(
 			obj({
 				conversation: ConversationKey,
-				prompt: str({ min: 1, max: PROMPT_MAX }),
+				location: opt(union([Location, nul()])),
+				prompt: str({ min: 1, max: PROMPT_MAX + 1_000 }),
 				request: str({ min: 1, max: 200 }),
 				name: str(),
 			}),
@@ -117,13 +141,22 @@ export const PromptWorker = automationPlugin.remote("prompt-worker", {
 	},
 });
 
-/** A committed dispatch marker pins the attempt. Its presence on recovery means admission is unknown. */
-export const Occurrence = obj({
+/** The v1 cell shape is frozen for the schedules v2/v3 table fingerprints. */
+const occurrenceFields = {
 	id: str(),
 	name: str(),
 	conversation: ConversationKey,
 	slot: int(),
-	action: WorkflowAction,
+};
+export const StoredOccurrenceV1 = obj({ ...occurrenceFields, action: StoredAction });
+
+/** A committed dispatch marker. Tool schedules include their legacy prompt wrapper. */
+export const Occurrence = obj({
+	...occurrenceFields,
+	action: union([
+		obj({ kind: lit("prompt"), prompt: str({ min: 1, max: PROMPT_MAX + 1_000 }) }),
+		obj({ kind: lit("command"), command: CommandSelection }),
+	]),
 });
 export type Occurrence = Static<typeof Occurrence>;
 

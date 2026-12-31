@@ -1,7 +1,7 @@
 // The automation plugin on the server: the schedules' store and their runs (`store.ts`), the agents' object their tools
 // call (`agents.ts`), the owners' Automations overview, and the tools kind's switches (`serveToolSwitches`).
 
-import { defineFacet, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { defineFacet, type FacetHost, forbidden, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { admitOwner, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
@@ -34,17 +34,20 @@ export default defineFacet((host) => {
 function serveOverview(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		AutomationOverview,
-		(_params, _principal, _admitted, self) => {
+		(_params, principal, _admitted, self) => {
+			if (principal.kind !== "person") throw forbidden("automation: owner required");
 			const store = self.get(AutomationStore, {});
 			const scope = { kind: "any" } as const;
 			return {
 				schedules: store.all,
+				runs: store.runs,
+				diagnostics: (input, ctx) => store.diagnostics(input, ctx),
 				pause: async ({ schedule }, ctx) => {
 					await store.pause({ schedule, scope }, ctx);
 					return null;
 				},
 				resume: async ({ schedule }, ctx) => {
-					await store.resume({ schedule, scope }, ctx);
+					await store.resume({ schedule, scope, actor: principal.person }, ctx);
 					return null;
 				},
 				run: async ({ schedule }, ctx) => {

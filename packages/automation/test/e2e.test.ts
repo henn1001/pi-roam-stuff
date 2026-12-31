@@ -6,8 +6,8 @@
 // case.
 
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { appendFile, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { conversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentConversation,
@@ -46,7 +46,6 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
-import { CommandWorker } from "../command-contract.ts";
 import { AutomationOverview, type ScheduleRow } from "../own.ts";
 import { PromptWorker, type WorkflowDefinition, WorkflowSettings } from "../workflow.ts";
 import { Gate } from "./fixtures/gate/contract.ts";
@@ -59,8 +58,8 @@ const MINUTE = 60_000;
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's
  * built-in plugins under its `node_modules` would lie inside it.
  */
-async function pluginCopy(root?: string): Promise<string> {
-	const copy = root === undefined ? await mkdtemp(join(tmpdir(), "automation-plugin-")) : join(root, "automation");
+async function pluginCopy(): Promise<string> {
+	const copy = await mkdtemp(join(tmpdir(), "automation-plugin-"));
 	await mkdir(copy, { recursive: true });
 	for (const name of await readdir(ROOT))
 		if (/\.(ts|tsx|json|md)$/.test(name) && name !== "package-lock.json")
@@ -87,7 +86,6 @@ let t: TestServer;
 let owner: PagePerson;
 let pi: WorkspaceId;
 let plugin: string;
-let commandRoot: string | undefined;
 
 /** Runs `fn` as `who`, over a link signed in as them. */
 async function as<T>(who: PagePerson, fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
@@ -183,25 +181,11 @@ function overview(test: (rows: readonly ScheduleRow[]) => boolean, what: string)
 }
 
 beforeEach(async (test) => {
-	if (test.name.startsWith("commands:")) {
-		commandRoot = await mkdtemp(join(homedir(), ".automation-commands-"));
-		await writeFile(
-			join(commandRoot, "package.json"),
-			JSON.stringify({
-				chord: { plugins: ["automation", "test/fixtures/commands"] },
-			}),
-		);
-	}
-	plugin = await pluginCopy(commandRoot);
-	if (commandRoot !== undefined) {
-		await cp(join(ROOT, "test/fixtures/commands"), join(commandRoot, "test/fixtures/commands"), { recursive: true });
-		await writeFile(join(commandRoot, "command-contract.ts"), 'export * from "./automation/command-contract.ts";');
-	}
+	plugin = await pluginCopy();
 	const gated = test.name.startsWith("gated:") ? [join(ROOT, "test/fixtures/gate")] : [];
 	t = await testServer(
 		{
-			plugins: [...(commandRoot === undefined ? [plugin] : []), TEST_MODEL_PROVIDER, ...gated],
-			sharedRoot: commandRoot,
+			plugins: [plugin, TEST_MODEL_PROVIDER, ...gated],
 			idleMs: gated.length ? 30_000 : undefined,
 		},
 		context,
@@ -213,8 +197,7 @@ beforeEach(async (test) => {
 afterEach(async () => {
 	delete process.env.AUTOMATION_ONCE_LEAD_MS;
 	await t?.close(context);
-	if (plugin !== undefined) await rm(commandRoot ?? plugin, { recursive: true, force: true });
-	commandRoot = undefined;
+	if (plugin !== undefined) await rm(plugin, { recursive: true, force: true });
 });
 
 it("runs a schedule the agent made: its task reaches the session as the plugin's input, then its next slot", async () => {
@@ -452,10 +435,27 @@ async function enableDueWorkflow(
 	await as(owner, async (ctx) => {
 		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
 		const { schedule } = await settings.save({ definition }, ctx);
+		await settings.enable({ schedule, enabled: true }, ctx);
 		const now = Date.now.bind(Date);
 		test.mock.method(Date, "now", () => now() + 61_000);
-		await settings.enable({ schedule, enabled: true }, ctx);
+		await wakeTimer(session, ctx);
 	});
+}
+
+/** Re-arm the timer after a test moves the wall clock. Saving a paused job alone does not change the due list. */
+async function wakeTimer(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
+	const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+	const { schedule } = await settings.save(
+		{
+			definition: {
+				name: "Wake test timer",
+				trigger: { kind: "delay", minutes: 60 },
+				action: { kind: "prompt", prompt: "Not due in this test" },
+			},
+		},
+		ctx,
+	);
+	await settings.enable({ schedule, enabled: true }, ctx);
 }
 
 it("skips archived and removes deleted sessions when their workflows become due", async (test) => {
@@ -476,18 +476,14 @@ it("skips archived and removes deleted sessions when their workflows become due"
 		};
 		const archivedSchedule = await make(archived, true);
 		const removedSchedule = await make(removed, true);
-		const wakeSchedule = await make(wake, false);
 		const move = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
 		await move.archiveWorkspace({ workspace: archived as unknown as WorkspaceId, archived: true }, ctx);
 		await move.removeWorkspace({ workspace: removed as unknown as WorkspaceId }, ctx);
-		return { archivedSchedule, removedSchedule, wakeSchedule };
+		return { archivedSchedule, removedSchedule };
 	});
 	const now = Date.now.bind(Date);
 	test.mock.method(Date, "now", () => now() + 61_000);
-	await as(owner, async (ctx) => {
-		const settings = withTicks(await ctx.get(WorkflowSettings, { session: wake }), "configure")!;
-		await settings.enable({ schedule: scheduled.wakeSchedule, enabled: true }, ctx);
-	});
+	await as(owner, (ctx) => wakeTimer(wake, ctx));
 	const rows = await overview(
 		(items) =>
 			items.some((row) => row.schedule === scheduled.archivedSchedule && row.lastError === "Session archived") &&
@@ -593,27 +589,23 @@ it("gated: full-session idle still sees a real subagent after the main turn answ
 it("runs one overdue cron prompt and advances to a future slot", async (test) => {
 	await sessionsAnswer(["Cron answer"]);
 	const session = await newSession("Calendar workflow");
-	const schedule = await as(owner, async (ctx) => {
+	await as(owner, async (ctx) => {
 		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
-		return (
-			await settings.save(
-				{
-					definition: {
-						name: "Calendar workflow",
-						trigger: { kind: "cron", expression: "* * * * *", timeZone: "Europe/Vienna" },
-						action: { kind: "prompt", prompt: "Check the calendar" },
-					},
+		const { schedule } = await settings.save(
+			{
+				definition: {
+					name: "Calendar workflow",
+					trigger: { kind: "cron", expression: "* * * * *", timeZone: "Europe/Vienna" },
+					action: { kind: "prompt", prompt: "Check the calendar" },
 				},
-				ctx,
-			)
-		).schedule;
+			},
+			ctx,
+		);
+		await settings.enable({ schedule, enabled: true }, ctx);
 	});
 	const fixed = Date.now() + 325_000;
 	test.mock.method(Date, "now", () => fixed);
-	await as(owner, async (ctx) => {
-		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
-		await settings.enable({ schedule, enabled: true }, ctx);
-	});
+	await as(owner, (ctx) => wakeTimer(session, ctx));
 	const [input] = await pluginInputs(session, 1);
 	assert.match(JSON.stringify(input?.model), /Check the calendar/);
 	const [row] = await overview((rows) => rows[0]?.outcome === "accepted", "the cron catch-up occurrence");
@@ -621,64 +613,57 @@ it("runs one overdue cron prompt and advances to a future slot", async (test) =>
 	assert.ok(row!.nextAt > fixed);
 });
 
-it("commands: discovers another plugin's adapter and admits only the server", async () => {
-	await sessionsAnswer([]);
-	const session = await newSession("Command registry");
-	await t.host.root(
-		async (ctx) => {
-			const conversation = (await (await ctx.get(PromptWorker, { session })).main({}, ctx))!;
-			const worker = await ctx.get(CommandWorker, { session });
-			const id = "henn1001.workflow-test-commands.check";
-			const command = { id, version: 1, argument: "apply" };
-			assert.ok((await worker.list({}, ctx)).some((item) => item.id === id && item.version === 1));
-			assert.equal(await worker.validate(command, ctx), true);
-			assert.equal(await worker.validate({ ...command, argument: "wrong" }, ctx), false);
-			assert.equal(
-				(await worker.dispatch({ conversation, command: { ...command, argument: "wrong" } }, ctx)).outcome,
-				"failed",
-			);
-			assert.deepEqual(await worker.dispatch({ conversation, command: { ...command, version: 2 } }, ctx), {
-				outcome: "failed",
-				reason: "Scheduled command is unavailable",
-			});
-			assert.equal(
-				(
-					await worker.dispatch(
-						{ conversation: conversationKey(99 as Parameters<typeof conversationKey>[0]), command },
-						ctx,
-					)
-				).outcome,
-				"skip",
-			);
-			assert.equal((await worker.dispatch({ conversation, command }, ctx)).outcome, "accepted");
-			const direct = async (call: Ctx<PiRoamPrincipal>) => {
-				const worker = await call.get(CommandWorker, { session });
-				await worker.dispatch({ conversation, command }, call);
-			};
-			await assert.rejects(as(owner, direct), /server only|denied|worker reaches no other session/);
-			await assert.rejects(
-				t.host.root(direct, ctx, { principal: { kind: "worker", session } }),
-				/server only|denied|worker reaches no other session/,
-			);
-		},
-		within("command registry and admission", context),
-	);
-});
-
-it("admits a standalone compaction without Context Reset or waiting for a summary", async (test) => {
-	const session = await newSession("Scheduled compaction");
-	await enableDueWorkflow(
-		session,
-		{
-			name: "Scheduled compaction",
-			trigger: { kind: "delay", minutes: 1 },
-			action: {
-				kind: "command",
-				command: { id: "henn1001.automation.compact", version: 1, argument: "Keep the first answer" },
-			},
-		},
-		test,
-	);
-	const [row] = await overview((rows) => rows[0]?.outcome === "accepted", "compaction admission");
-	assert.equal(row?.nextAt, 0);
+it("keeps a failed precheck private and bypasses it only on manual runs", async (clock) => {
+	await sessionsAnswer(["Manual answer"]);
+	const session = await newSession("Precheck target");
+	const definition: WorkflowDefinition = {
+		name: "Check marker",
+		trigger: { kind: "delay", minutes: 5 },
+		action: { kind: "prompt", prompt: "Manual precheck bypass" },
+		precheck: { command: "printf private-check >&2; exit 23", timeoutSeconds: 5 },
+	};
+	const saved = await as(owner, async (ctx) => {
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		const precheck = definition.precheck!;
+		const test = await settings.testPrecheck({ precheck, confirmed: true }, ctx);
+		assert.equal(test.outcome, "nonzero");
+		assert.equal(test.exitCode, 23);
+		assert.equal(test.stderr, "private-check");
+		return settings.save({ definition, confirmed: true }, ctx);
+	});
+	assert.equal(saved.enabled, false);
+	await as(owner, async (ctx) => (await ctx.get(AutomationOverview, {})).run({ schedule: saved.schedule }, ctx));
+	const [input] = await pluginInputs(session, 1);
+	assert.match(JSON.stringify(input?.model), /Manual precheck bypass/);
+	assert.doesNotMatch(JSON.stringify(input?.model), /private-check/);
+	const [row] = await overview((rows) => rows[0]?.outcome === "accepted", "manual admission");
+	assert.equal(row?.paused, true);
+	assert.equal(row?.nextAt, saved.nextAt);
+	await as(owner, async (ctx) => {
+		const ref = await ctx.get(AutomationOverview, {});
+		const runs = await until(
+			ref.runs,
+			(rows) => rows.some((run) => run.outcome === "accepted"),
+			within("manual history", ctx),
+		);
+		const [run] = runs;
+		assert.equal(runs.length, 1, "test precheck did not create a run");
+		assert.equal(run?.source, "manual");
+		assert.equal(run?.slot, undefined);
+		const settings = withTicks(await ctx.get(WorkflowSettings, { session }), "configure")!;
+		await settings.enable({ schedule: saved.schedule, enabled: true }, ctx);
+	});
+	const now = Date.now.bind(Date);
+	clock.mock.method(Date, "now", () => now() + 301_000);
+	await as(owner, (ctx) => wakeTimer(session, ctx));
+	await as(owner, async (ctx) => {
+		const ref = await ctx.get(AutomationOverview, {});
+		const runs = await until(ref.runs, (rows) => rows[0]?.outcome === "skip", within("scheduled precheck skip", ctx));
+		const [run] = runs;
+		assert.equal(run?.source, "catch-up");
+		assert.equal(run?.conversation, undefined);
+		assert.doesNotMatch(JSON.stringify(run), /private-check/);
+		assert.equal((await ref.diagnostics({ run: run!.id }, ctx))?.stderr, "private-check");
+	});
+	assert.equal((await pluginInputs(session, 1)).length, 1);
 });

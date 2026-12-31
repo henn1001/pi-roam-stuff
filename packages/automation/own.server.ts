@@ -11,15 +11,16 @@ import {
 	nul,
 	obj,
 	opt,
+	PersonId,
 	SessionId,
 	type Static,
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { CommandDescription } from "./command-contract.ts";
-import { Overview, ScheduleId, ScheduleRow } from "./own.ts";
+
+import { AutomationRuns, Overview, ScheduleId, ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
-import { SavedWorkflow, WorkflowDefinition } from "./workflow.ts";
+import { Precheck, PrecheckDiagnostics, SavedWorkflow, WorkflowDefinition, WorkflowTarget } from "./workflow.ts";
 
 /**
  * Whose schedules a call may act on: one session's (the agents' tools: another session's is refused as unknown) or
@@ -48,18 +49,33 @@ export const AutomationStore = automationPlugin.local("store", {
 	params: {},
 	members: {
 		all: Overview,
+		runs: AutomationRuns,
+		diagnostics: method(obj({ run: str() }), union([PrecheckDiagnostics, nul()])),
 		make: method(
 			obj({ session: SessionId, name: str(), prompt: str(), every: int(), first: EpochMs, soonest: EpochMs }),
 			ScheduleRow,
 		),
 		workflows: method(obj({ session: SessionId }), arr(SavedWorkflow)),
-		commands: method(obj({ session: SessionId }), arr(CommandDescription)),
+		target: method(obj({ session: SessionId, actor: PersonId }), WorkflowTarget),
+		testPrecheck: method(
+			obj({ session: SessionId, actor: PersonId, precheck: Precheck, confirmed: bool() }),
+			PrecheckDiagnostics,
+		),
 		saveWorkflow: method(
-			obj({ session: SessionId, schedule: opt(ScheduleId), definition: WorkflowDefinition, confirmed: opt(bool()) }),
+			obj({
+				session: SessionId,
+				actor: PersonId,
+				schedule: opt(ScheduleId),
+				definition: WorkflowDefinition,
+				confirmed: opt(bool()),
+			}),
 			SavedWorkflow,
 		),
-		enableWorkflow: method(obj({ session: SessionId, schedule: ScheduleId, enabled: bool() }), SavedWorkflow),
-		removeWorkflow: method(obj({ session: SessionId, schedule: ScheduleId }), nul()),
+		enableWorkflow: method(
+			obj({ session: SessionId, actor: opt(PersonId), schedule: ScheduleId, enabled: bool() }),
+			SavedWorkflow,
+		),
+		removeWorkflow: method(obj({ session: SessionId, schedule: ScheduleId, actor: PersonId }), nul()),
 		ofSession: method(obj({ session: SessionId }), arr(ScheduleRow)),
 		change: method(
 			obj({
@@ -74,7 +90,7 @@ export const AutomationStore = automationPlugin.local("store", {
 			ScheduleRow,
 		),
 		pause: method(InScope, ScheduleRow),
-		resume: method(InScope, ScheduleRow),
+		resume: method(obj({ schedule: ScheduleId, scope: Scope, actor: opt(PersonId) }), ScheduleRow),
 		run: method(InScope, ScheduleRow),
 		remove: method(InScope, nul()),
 	},

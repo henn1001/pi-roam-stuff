@@ -1,13 +1,3 @@
-// The schedules' store on the server (`AutomationStore`, one per Pi: empty params, so it lives as long as the server)
-// and their runs. One table keeps every schedule; a live query of the earliest due ones arms one timer, and each
-// schedule due runs (`runs.ts`): its task sent to its session's main conversation. The store checks no caller: a call
-// names its scope (`Scope`), the agents' object the calling session, the owners' object any.
-//
-// A one-off needs no column of its own: its interval is `ONCE` (0, which no repeating schedule has: they run every
-// 15 minutes at least), and once its slot ran its next run is `NO_RUN` (0, no time a schedule is set to): done is
-// "no next run", kept out of the due queries by `nextAt > NO_RUN`. So the table stays at version 1 and the rows stored
-// before one-offs existed read as they did.
-
 import {
 	and,
 	bool,
@@ -23,29 +13,41 @@ import {
 	int,
 	invalid,
 	json,
-	lte,
+	obj,
 	opt,
-	or,
+	type PersonId,
 	type PiRoamPrincipal,
 	query,
 	reportError,
 	SessionId,
+	sleep,
 	str,
+	type ThingId,
 	type Tx,
 	uuidv7,
+	type WorkspaceId,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { CommandWorker } from "./command-contract.ts";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { callerKey, OwnerAccess, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, machineAnswer, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
+import { SAID_MAX } from "@earendil-works/pi-roam/v1/sessions";
+import { nextCron, parseCron } from "./cron.ts";
 import { AutomationStore, type Scope } from "./own.server.ts";
-import { OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
+import { AutomationRun, OVERVIEW_MAX, SCHEDULES_MAX, type ScheduleId, type ScheduleRow } from "./own.ts";
 import { automationPlugin } from "./plugin.ts";
-import { type RunKind, runSchedule } from "./runs.ts";
-import { afterRun, isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
+import { createPrecheckExecutor, type PrecheckTarget, precheckMachineIdentity } from "./precheck.server.ts";
+import { type RunKind, taskText } from "./runs.ts";
+import { isDone, NO_RUN, nextSlot, ONCE, onceTime } from "./slots.ts";
 import {
 	IDLE_REQUEST_PREFIX,
 	Occurrence,
+	Precheck,
+	PrecheckDiagnostics,
+	PromptWorker,
 	type SavedWorkflow,
-	WorkflowDefinition,
+	StoredDefinition,
+	StoredOccurrenceV1,
 	WorkflowOutcome,
 } from "./workflow.ts";
 import { runWorkflow } from "./workflow-runner.ts";
@@ -77,8 +79,8 @@ const ScheduleV1 = automationPlugin.table("schedules", {
 /** Configured workflows share the reference schedule index; tool schedules have no definition. */
 const SchedulesV2 = evolveTable(ScheduleV1, (table) =>
 	table
-		.add("workflow", opt(json(WorkflowDefinition, { version: 1 })))
-		.add("occurrence", opt(json(Occurrence, { version: 1 })))
+		.add("workflow", opt(json(StoredDefinition, { version: 1 })))
+		.add("occurrence", opt(json(StoredOccurrenceV1, { version: 1 })))
 		.add("outcome", opt(json(WorkflowOutcome, { version: 1 })))
 		.add("idleSince", opt(EpochMsSchema))
 		.add("inFlight", bool({ default: false }))
@@ -86,7 +88,7 @@ const SchedulesV2 = evolveTable(ScheduleV1, (table) =>
 );
 
 /** The last eligible submission observed before claiming an idle dispatch. No value means armed for its first run. */
-const Schedules = evolveTable(SchedulesV2, (table) =>
+const SchedulesV3 = evolveTable(SchedulesV2, (table) =>
 	table
 		.add("idleInput", opt(int()))
 		.rows((row) =>
@@ -96,11 +98,61 @@ const Schedules = evolveTable(SchedulesV2, (table) =>
 		),
 );
 
-const asWorkflow = (row: ScheduleRow): SavedWorkflow => {
-	if (row.workflow === undefined) throw noSchedule(row.schedule);
+const Approval = obj({ owner: str(), machine: str(), folder: str(), identity: str() });
+const Schedules = evolveTable(SchedulesV3, (table) =>
+	table
+		// V2 widens only the prompt limit; every V1 value already fits the new shape.
+		.json("occurrence", json(Occurrence, { version: 2, migrate: (old) => old as Occurrence }))
+		.add("revision", int({ default: 0 }))
+		.add("graceMinutes", opt(int()))
+		.add("precheck", opt(json(Precheck, { version: 1 })))
+		.add("approval", opt(json(Approval, { version: 1 })))
+		.add("targetHost", opt(str()))
+		.add("targetHostLabel", opt(str()))
+		.add("targetFolder", opt(str()))
+		.rows((row) => (row.workflow?.action.kind === "command" ? { paused: true } : {})),
+);
+
+/** Intent and diagnostics are private; the overview reads only the public summary. */
+const Ledger = automationPlugin.table("run-ledger", {
+	version: 1,
+	columns: {
+		id: str(),
+		schedule: ScheduleColumn,
+		session: SessionId,
+		startedAt: EpochMsSchema,
+		summary: json(AutomationRun, { version: 1 }),
+		phase: str(),
+		folder: opt(str()),
+		diagnostics: opt(json(PrecheckDiagnostics, { version: 1 })),
+	},
+	key: ["id"],
+	indexes: { by_start: ["startedAt"], by_schedule: ["schedule", "startedAt"], by_session: ["session", "startedAt"] },
+});
+
+type StoredRow = Omit<ScheduleRow, "workflow"> & {
+	targetHost?: string;
+	targetHostLabel?: string;
+	targetFolder?: string;
+	workflow?: import("@earendil-works/pi-roam/v1").Static<typeof StoredDefinition>;
+	occurrence?: Occurrence;
+	revision: number;
+	graceMinutes?: number;
+	precheck?: Precheck;
+	idleInput?: number;
+	approval?: import("@earendil-works/pi-roam/v1").Static<typeof Approval>;
+};
+
+const asWorkflow = (row: StoredRow): SavedWorkflow => {
+	if (row.workflow?.action.kind !== "prompt") throw noSchedule(row.schedule);
 	return {
 		schedule: row.schedule,
-		definition: row.workflow,
+		definition: {
+			...row.workflow,
+			action: row.workflow.action,
+			...(row.graceMinutes === undefined ? {} : { graceMinutes: row.graceMinutes }),
+			...(row.precheck ? { precheck: row.precheck } : {}),
+		},
 		enabled: !row.paused,
 		nextAt: row.nextAt,
 		inFlight: row.inFlight ?? false,
@@ -110,19 +162,158 @@ const asWorkflow = (row: ScheduleRow): SavedWorkflow => {
 };
 
 /** How many of the earliest due schedules the timer looks at: one more than may be running at once is never needed. */
-const DUE_WINDOW = 50;
+const DUE_WINDOW = OVERVIEW_MAX + 1;
 
-/** How many due schedules one wake runs at most; the rest at the next wake, right after. */
-const DUE_PAGE = 100;
-
-/** A timer's longest delay: `setTimeout` takes at most a signed 32-bit number of milliseconds. */
-const TIMER_MAX_MS = 2 ** 31 - 1;
+const RETENTION_MS = 30 * 86_400_000;
+// Recheck against wall-clock time after sleep or a clock change, even if the timer's monotonic deadline did not move.
+const CLOCK_POLL_MS = 5_000;
 
 /** Serves `AutomationStore` on `host`. */
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(AutomationStore, (_params, self) => {
 		const schedules = self.table(Schedules);
+		const ledger = self.table(Ledger);
+		const history = self.query(
+			ledger,
+			query(Ledger).orderBy((run) => run.startedAt, "desc"),
+			2_000,
+		);
+		const retryAt = new Map<ScheduleId, number>();
 		const runtime = self.registry(ServerRuntime);
+		const connections = self.registry(MachineConnections);
+		const things = self.get(Things, {});
+		const executor = createPrecheckExecutor(things, () => connections.value);
+		const owner = async (actor: PersonId, ctx: Ctx<PiRoamPrincipal>) =>
+			runtime.value.host.root(
+				async (root) =>
+					(await root.get(OwnerAccess, { callerKey: callerKey({ kind: "person", person: actor, name: "" }) }))
+						.owner.value === true,
+				ctx,
+			);
+		const location = (session: SessionId, ctx: Ctx<PiRoamPrincipal>) =>
+			runtime.value.host.root(
+				async (root) => {
+					const loc = await (await root.get(PromptWorker, { session })).location({}, root);
+					return loc
+						? ({
+								session: session as unknown as WorkspaceId,
+								machine: loc.machine,
+								folder: loc.folder,
+							} satisfies PrecheckTarget)
+						: null;
+				},
+				withAbortSignal(AbortSignal.timeout(5_000), ctx),
+			);
+		const reachable = async (target: PrecheckTarget, ctx: Ctx<PiRoamPrincipal>) => {
+			try {
+				await reachMachine(
+					things,
+					connections.value,
+					target.session,
+					target.machine,
+					withAbortSignal(AbortSignal.timeout(5_000), ctx),
+				);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const allowed = async (actor: PersonId, target: PrecheckTarget, ctx: Ctx<PiRoamPrincipal>) =>
+			(await owner(actor, ctx)) &&
+			(
+				await machineAnswer(things, target.session, target.machine, { kind: "person", person: actor }, ctx)
+			)?.ticks?.includes("use") === true;
+		const describeTarget = async (session: SessionId, actor: PersonId, ctx: Ctx<PiRoamPrincipal>) => {
+			const target = await location(session, ctx);
+			if (!target) return { host: "", folder: "", reachable: true, shellAllowed: false };
+			const auth = await allowed(actor, target, ctx);
+			const support = auth ? await executor.support(target, ctx) : undefined;
+			return {
+				host: target.machine,
+				hostLabel: (
+					await things.answerOf(
+						{
+							workspace: target.session,
+							thing: target.machine,
+							callerKey: callerKey({ kind: "person", person: actor, name: "" }),
+						},
+						ctx,
+					)
+				)?.name,
+				folder: target.folder,
+				reachable: support === undefined ? await reachable(target, ctx) : support !== "offline",
+				shellAllowed: support === "supported",
+			};
+		};
+		const approve = async (
+			session: SessionId,
+			actor: PersonId,
+			precheck: Precheck | undefined,
+			confirmed: boolean | undefined,
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
+			if (!precheck) return undefined;
+			if (!confirmed || !(await owner(actor, ctx)))
+				throw invalid("args", "automation: owner confirmation is required for precheck");
+			const target = await location(session, ctx);
+			if (!target || !(await existingSessions([session], ctx)).has(session) || !(await allowed(actor, target, ctx)))
+				throw invalid("args", "automation: shell authorization required on this host");
+			const identity = await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx);
+			if (identity === null) throw invalid("args", "automation: cannot identify precheck host");
+			const support = await executor.support(target, ctx);
+			if (support !== "supported")
+				throw invalid(
+					"args",
+					support === "offline" ? "automation: Host unavailable" : "automation: Precheck unsupported on this host",
+				);
+			if ((await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !== identity)
+				throw invalid("args", "automation: target changed");
+			return { owner: actor, machine: target.machine, folder: target.folder, identity };
+		};
+		const approved = async (session: SessionId, approval: StoredRow["approval"], ctx: Ctx<PiRoamPrincipal>) => {
+			if (!approval) return false;
+			const target = await location(session, ctx);
+			return (
+				!!target &&
+				target.machine === approval.machine &&
+				target.folder === approval.folder &&
+				(await allowed(approval.owner as PersonId, target, ctx)) &&
+				(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) === approval.identity
+			);
+		};
+		const usableApproval = async (row: StoredRow, actor: PersonId, ctx: Ctx<PiRoamPrincipal>) => {
+			const target = await location(row.session, ctx);
+			return (
+				!!target &&
+				(await allowed(actor, target, ctx)) &&
+				(await approved(row.session, row.approval, ctx)) &&
+				(await executor.support(target, ctx)) === "supported"
+			);
+		};
+		const executePrecheck = async (
+			row: Pick<StoredRow, "session" | "approval" | "precheck">,
+			check: () => Promise<boolean>,
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<PrecheckDiagnostics> => {
+			if (!row.approval || !row.precheck) return { outcome: "denied" };
+			const { machine, folder } = row.approval;
+			return executor.run(
+				{ session: row.session as unknown as WorkspaceId, machine: machine as ThingId, folder },
+				row.precheck,
+				async () => (await approved(row.session, row.approval, ctx)) && (await check()),
+				ctx,
+			);
+		};
+		const testPrecheck = async (
+			session: SessionId,
+			actor: PersonId,
+			precheck: Precheck,
+			confirmed: boolean,
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
+			const approval = await approve(session, actor, precheck, confirmed, ctx);
+			return executePrecheck({ session, approval, precheck }, () => Promise.resolve(true), ctx);
+		};
 		// Index `by_session`: the session fixed, then `madeAt`.
 		const ofSession = (session: SessionId) =>
 			query(Schedules)
@@ -152,215 +343,504 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			async () => ({ handle: undefined as ReturnType<typeof setTimeout> | undefined }),
 			(slot) => clearTimeout(slot.handle),
 		);
+		const existingSessions = async (sessions: readonly SessionId[], ctx: Ctx<PiRoamPrincipal>) => {
+			const workspaces = [...new Set(sessions)] as unknown as WorkspaceId[];
+			const found = workspaces.length ? await things.archivedOf({ workspaces }, ctx) : [];
+			return new Set(found.map((entry) => entry.workspace as unknown as SessionId));
+		};
+		const cleanup = async (ctx: Ctx<PiRoamPrincipal>) => {
+			let after: string | undefined;
+			do {
+				const page = await self.tx(
+					(tx) =>
+						tx.page(
+							ledger,
+							query(Ledger).orderBy((row) => row.startedAt, "asc"),
+							200,
+							{ after },
+						),
+					ctx,
+				);
+				const exists = await existingSessions(
+					page.items.map((row) => row.session),
+					ctx,
+				);
+				const cutoff = Date.now() - RETENTION_MS;
+				const expired = page.items.filter(
+					(run) => !exists.has(run.session) || (run.phase === "settled" && run.startedAt <= cutoff),
+				);
+				if (expired.length)
+					await self.tx(async (tx) => {
+						for (const run of expired) tx.delete(ledger, { id: run.id });
+					}, ctx);
+				after = page.next;
+			} while (after && !ctx.abortSignal?.aborted);
+		};
 		/** The attempt's context, for work no call carries (a timer's wake), once live. */
 		const live = new Promise<Ctx<PiRoamPrincipal>>((resolve) =>
 			self.onLive(async (ctx) => {
 				resolve(ctx);
-				await untilAborted(ctx);
+				while (!ctx.abortSignal?.aborted) {
+					try {
+						await cleanup(ctx);
+					} catch (error) {
+						if (!ctx.abortSignal?.aborted) reportError("automation: run retention", error, ctx);
+					}
+					await sleep(60_000, ctx).catch((error) => {
+						if (!ctx.abortSignal?.aborted) throw error;
+					});
+				}
 			}),
 		);
 
-		/** Arms the timer for the earliest of `rows` not running now (none: no timer). */
-		const arm = (rows: readonly ScheduleRow[]) => {
-			const slot = timer.value;
-			clearTimeout(slot.handle);
-			slot.handle = undefined;
-			const interrupted = recovering.value.find((row) => !running.has(row.schedule));
-			const next = interrupted ?? rows.find((row) => !running.has(row.schedule));
-			if (next === undefined) return;
-			const delay = interrupted ? 0 : Math.min(Math.max(next.nextAt - Date.now(), 0), TIMER_MAX_MS);
-			slot.handle = setTimeout(() => void wake(), delay);
+		const nowDue = (row: StoredRow, now: number) =>
+			(row.inFlight && (retryAt.get(row.schedule) ?? 0) <= now) ||
+			(row.workflow?.action.kind !== "command" &&
+				!row.paused &&
+				row.nextAt > 0 &&
+				row.nextAt <= now &&
+				(retryAt.get(row.schedule) ?? 0) <= now);
+		const arm = (rows: readonly StoredRow[]) => {
+			clearTimeout(timer.value.handle);
+			const next = Math.min(
+				...[...recovering.value, ...rows]
+					.filter((row) => !running.has(row.schedule) && (row.workflow?.action.kind !== "command" || row.inFlight))
+					.map((row) => Math.max(row.inFlight ? 0 : row.nextAt, retryAt.get(row.schedule) ?? 0)),
+			);
+			if (Number.isFinite(next))
+				timer.value.handle = setTimeout(() => void wake(), Math.min(CLOCK_POLL_MS, Math.max(0, next - Date.now())));
 		};
-
-		/** Runs every schedule due now that isn't running, each on its own; the timer follows the due rows again. */
 		const wake = async () => {
 			const ctx = await live;
-			if (ctx.abortSignal?.aborted === true) return;
-			const now = epochNow();
-			const page = await self.tx(
-				(tx) =>
-					tx.page(
-						schedules,
-						query(Schedules).where((row) =>
-							or(
-								eq(row.inFlight, true),
-								and(eq(row.paused, false), gt(row.nextAt, epochOf(NO_RUN)), lte(row.nextAt, now)),
-							),
-						),
-						DUE_PAGE,
-					),
-				ctx,
-			);
-			for (const row of page.items) start(row, { kind: "slot", due: row.nextAt }, ctx);
+			if (ctx.abortSignal?.aborted) return;
+			for (const row of [...recovering.value, ...due.value]) {
+				if (nowDue(row, Date.now()) && !running.has(row.schedule))
+					start(row, { kind: "slot", due: row.nextAt }, ctx);
+			}
 			arm(due.value);
 		};
 
-		/** Runs `row` once (`kind`), unless it runs now; the timer is armed again when it ends. */
-		const start = (
-			row: ScheduleRow & { workflow?: WorkflowDefinition; occurrence?: Occurrence },
-			kind: RunKind,
-			ctx: Ctx<PiRoamPrincipal>,
-		) => {
-			if (running.has(row.schedule)) return;
+		const start = (row: StoredRow, kind: RunKind, ctx: Ctx<PiRoamPrincipal>) => {
+			if (running.has(row.schedule)) throw invalid("args", "automation: Busy");
+			let manual = kind.kind === "now";
+			const idle = row.workflow?.trigger.kind === "idle";
+			if (row.workflow?.action.kind === "command" && !row.inFlight) return;
+			if (manual && row.inFlight) throw invalid("args", "automation: Busy");
 			running.add(row.schedule);
-			let claimedId = row.occurrence?.id;
+			// Tool slots retain the old request ID to deduplicate admission by the pre-ledger scheduler during upgrade.
+			const id =
+				row.occurrence?.id ??
+				(!manual && !row.workflow
+					? `automation:${row.schedule}:${row.nextAt}`
+					: !manual && idle
+						? `${IDLE_REQUEST_PREFIX}${uuidv7()}`
+						: uuidv7());
+			const startedAt = epochNow();
+			let slot = manual || idle ? undefined : epochOf(row.occurrence?.slot ?? latestSlot(row, startedAt));
+			const summary: AutomationRun = {
+				id,
+				schedule: row.schedule,
+				automationName: row.name,
+				session: row.session,
+				revision: row.revision,
+				host: row.targetHost ?? row.approval?.machine ?? "",
+				...(row.targetHostLabel ? { hostLabel: row.targetHostLabel } : {}),
+				source: manual
+					? "manual"
+					: slot !== undefined && (startedAt - slot > 1_000 || retryAt.has(row.schedule))
+						? "catch-up"
+						: "scheduled",
+				slot,
+				timeZone: row.workflow?.trigger.kind === "cron" ? row.workflow.trigger.timeZone : undefined,
+				startedAt,
+				reason: "",
+			};
 			let eligibleInput: number | undefined;
-			const attempt =
-				row.workflow === undefined
-					? runSchedule(row, kind, { runtime: runtime.value, ran }, ctx)
-					: runWorkflow(
-							row.session,
-							row.occurrence,
-							runtime.value,
-							{
-								ready: async (evidence) => {
-									if (row.workflow?.trigger.kind !== "idle") return true;
-									const { busy, idleFor, mainInput } = await evidence();
-									return self.tx(async (tx) => {
-										const current = await tx.get(schedules, { schedule: row.schedule });
-										if (
-											current?.workflow?.trigger.kind !== "idle" ||
-											current.paused ||
-											current.nextAt !== row.nextAt
-										)
-											return false;
-										const now = Date.now();
-										const needed = idleRemaining(
-											current.workflow.trigger.minutes * 60_000,
-											idleFor,
-											now - Math.max(current.lastAt, current.idleSince ?? current.madeAt),
-										);
-										const armed = current.idleInput === undefined || mainInput > current.idleInput;
-										if (armed && !busy && needed <= 0) {
-											eligibleInput = mainInput;
-											return true;
-										}
-										const delay = !armed ? 15_000 : busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000);
-										tx.update(schedules, { schedule: row.schedule }, { nextAt: epochOf(now + delay) });
-										return false;
-									}, ctx);
-								},
-								claim: (conversation) =>
-									self.tx(async (tx) => {
-										const current = await tx.get(schedules, { schedule: row.schedule });
-										if (current?.workflow === undefined || current.nextAt !== row.nextAt) return undefined;
-										if (current.occurrence !== undefined || current.paused) return undefined;
-										const idle = current.workflow.trigger.kind === "idle";
-										if (idle && eligibleInput === undefined) return undefined;
-										const occurrence: Occurrence = {
-											id: idle ? `${IDLE_REQUEST_PREFIX}${uuidv7()}` : uuidv7(),
-											name: current.name,
-											conversation,
-											slot: current.nextAt,
-											action: current.workflow.action,
-										};
-										claimedId = occurrence.id;
-										tx.update(
-											schedules,
-											{ schedule: row.schedule },
-											{
-												occurrence,
-												inFlight: true,
-												...(idle ? { idleInput: eligibleInput } : {}),
-											},
-										);
-										return occurrence;
-									}, ctx),
-								settle: (outcome, lastError, remove) =>
-									self.tx(async (tx) => {
-										const current = await tx.get(schedules, { schedule: row.schedule });
-										if (
-											current?.workflow === undefined ||
-											(claimedId === undefined
-												? current.nextAt !== row.nextAt
-												: current.occurrence?.id !== claimedId)
-										)
-											return;
-										if (remove) {
-											tx.delete(schedules, { schedule: row.schedule });
-											return;
-										}
-										const lastAt = epochNow();
-										const slot = current.occurrence?.slot ?? row.nextAt;
-										const nextAt =
-											current.nextAt === slot
-												? epochOf(
-														current.workflow.trigger.kind === "idle"
-															? lastAt + (outcome === "skip" ? 15_000 : 0)
-															: followingWorkflowSlot(current.workflow.trigger, slot, lastAt),
-													)
-												: current.nextAt;
-										tx.update(
-											schedules,
-											{ schedule: row.schedule },
-											{
-												occurrence: undefined,
-												inFlight: false,
-												outcome,
-												lastAt,
-												lastError,
-												runs: current.runs + 1,
-												nextAt,
-											},
-										);
-									}, ctx),
-							},
-							ctx,
+			let pinnedTarget: PrecheckTarget | null | undefined;
+			let recovered:
+				| { summary: AutomationRun; phase: string; diagnostics?: PrecheckDiagnostics; folder?: string }
+				| undefined;
+			let claimed = row.occurrence !== undefined;
+			const matches = (current: StoredRow) =>
+				claimed
+					? current.occurrence?.id === id
+					: current.revision === row.revision &&
+						(manual || (row.inFlight && current.inFlight) || (!current.paused && current.nextAt === row.nextAt));
+			const settle = (outcome: WorkflowOutcome, reason: string, remove?: boolean) =>
+				self.tx(async (tx) => {
+					const current = await tx.get(schedules, { schedule: row.schedule });
+					const existing = await tx.get(ledger, { id });
+					if (remove) {
+						if (current) tx.delete(schedules, { schedule: row.schedule });
+						const records = await tx.page(
+							ledger,
+							query(Ledger).where((r) => eq(r.session, row.session)),
+							10_000,
 						);
+						for (const run of records.items) tx.delete(ledger, { id: run.id });
+						return;
+					}
+					if (existing?.phase === "settled" || (!existing && (!current || !matches(current)))) return;
+					const at = epochNow();
+					retryAt.delete(row.schedule);
+					const result = existing?.summary ?? summary;
+					tx.put(ledger, {
+						id,
+						schedule: row.schedule,
+						session: row.session,
+						startedAt: result.startedAt,
+						summary: {
+							...result,
+							endedAt: at,
+							outcome,
+							reason: manual && row.precheck ? `Precheck bypassed${reason ? ` · ${reason}` : ""}` : reason,
+							conversation: outcome === "accepted" ? result.conversation : undefined,
+						},
+						phase: "settled",
+						diagnostics: existing?.diagnostics,
+						folder: existing?.folder,
+					});
+					const retain = async () => {
+						const older = await tx.page(
+							ledger,
+							query(Ledger)
+								.where((r) => eq(r.schedule, row.schedule))
+								.orderBy((r) => r.startedAt, "desc"),
+							1_000,
+						);
+						let retained = 0;
+						for (const run of older.items)
+							if (run.phase === "settled" && (++retained > 200 || at - run.startedAt > RETENTION_MS))
+								tx.delete(ledger, { id: run.id });
+					};
+					if (!current || !matches(current)) return retain();
+					const cadence = (last: number, after: number) =>
+						row.workflow
+							? followingWorkflowSlot(row.workflow.trigger, last, after)
+							: row.every === ONCE
+								? 0
+								: nextSlot(last, row.every, after);
+					const unchanged = current.revision === row.revision && !current.paused;
+					const following = slot === undefined ? 0 : cadence(slot, slot);
+					const busy =
+						unchanged && !!existing && !idle && following > 0 && following > result.startedAt && following <= at;
+					const busySlot = busy ? epochOf(latestSlot({ ...row, nextAt: epochOf(following) }, at)) : undefined;
+					if (busySlot !== undefined) {
+						const busyId = uuidv7();
+						tx.put(ledger, {
+							id: busyId,
+							schedule: row.schedule,
+							session: row.session,
+							startedAt: at,
+							phase: "settled",
+							summary: {
+								...summary,
+								id: busyId,
+								slot: busySlot,
+								source: "scheduled",
+								startedAt: at,
+								endedAt: at,
+								outcome: "skip",
+								reason: "Busy",
+							},
+						});
+					}
+					const next =
+						current.revision !== row.revision || manual
+							? current.nextAt
+							: idle
+								? epochOf(at + (outcome === "skip" ? 15_000 : 0))
+								: epochOf(cadence(busySlot ?? slot ?? row.nextAt, at));
+
+					tx.update(
+						schedules,
+						{ schedule: row.schedule },
+						{
+							occurrence: undefined,
+							inFlight: false,
+							lastAt: at,
+							lastError: busySlot === undefined ? reason : "Busy",
+							outcome: busySlot === undefined ? outcome : "skip",
+							runs: current.runs + (busySlot === undefined ? 1 : 2),
+							nextAt: next,
+							...(!manual && idle && current.revision === row.revision ? { idleSince: at } : {}),
+						},
+					);
+					await retain();
+				}, ctx);
+			const defer = async () => {
+				if (manual) return settle("failed", "Host unavailable");
+				retryAt.set(row.schedule, Date.now() + 15_000);
+				if (recovered) return;
+				if (!claimed && !idle) return;
+				await self.tx(async (tx) => {
+					const current = await tx.get(schedules, { schedule: row.schedule });
+					if (!current || !matches(current)) return;
+					if (claimed) tx.delete(ledger, { id });
+					tx.update(
+						schedules,
+						{ schedule: row.schedule },
+						{
+							occurrence: undefined,
+							inFlight: false,
+							...(idle ? { idleSince: epochNow(), idleInput: row.idleInput } : {}),
+						},
+					);
+				}, ctx);
+			};
+			const graceReason = () => {
+				if (slot === undefined || row.graceMinutes === undefined) return undefined;
+				if (row.graceMinutes === 0)
+					return summary.source === "catch-up" || recovered?.summary.source === "catch-up"
+						? "Catch-up disabled"
+						: undefined;
+				return Date.now() - slot > row.graceMinutes * 60_000 ? "Grace expired" : undefined;
+			};
+			const attempt = (async () => {
+				if (row.inFlight && !row.occurrence) {
+					await settle("unknown", "Legacy occurrence interrupted");
+					return;
+				}
+				if (row.occurrence) {
+					recovered = (await self.tx((tx) => tx.get(ledger, { id }), ctx)) ?? undefined;
+					manual = recovered?.summary.source === "manual";
+					if (!recovered || recovered.phase === "launch" || recovered.phase === "dispatch") {
+						await settle(
+							"unknown",
+							recovered?.phase === "launch" ? "Precheck interrupted" : "Dispatch interrupted",
+						);
+						return;
+					}
+					slot = recovered.summary.slot;
+					if (
+						row.workflow?.action.kind === "command" ||
+						recovered.summary.revision !== row.revision ||
+						(!manual && row.paused)
+					) {
+						await settle("skip", "Definition changed");
+						return;
+					}
+					if (idle && !manual) {
+						await settle("skip", "Idle observation interrupted");
+						return;
+					}
+					if (recovered.phase === "checked" && recovered.diagnostics?.outcome !== "pass") {
+						const outcome = recovered.diagnostics?.outcome;
+						await settle(outcome === "unknown" ? "unknown" : "skip", `Precheck · ${outcome ?? "not recorded"}`);
+						return;
+					}
+				}
+				return runWorkflow(
+					row.session,
+					runtime.value,
+					{
+						ready: async (evidence) => {
+							pinnedTarget = await location(row.session, ctx);
+							if (pinnedTarget) {
+								summary.host = pinnedTarget.machine;
+								const name = await things.nameOf({ thing: pinnedTarget.machine }, ctx);
+								if (name) summary.hostLabel = name;
+							}
+							if (pinnedTarget && !(await reachable(pinnedTarget, ctx))) {
+								await defer();
+								return false;
+							}
+							if (
+								row.targetHost &&
+								(pinnedTarget?.machine !== row.targetHost || pinnedTarget?.folder !== row.targetFolder)
+							) {
+								await settle("skip", "Target changed; review definition");
+								return false;
+							}
+							if (
+								recovered &&
+								((pinnedTarget?.machine ?? "") !== recovered.summary.host ||
+									pinnedTarget?.folder !== recovered.folder)
+							) {
+								await settle("skip", "Pinned target changed");
+								return false;
+							}
+							if (!idle || manual) return true;
+							if (retryAt.has(row.schedule)) {
+								retryAt.delete(row.schedule);
+								await self.tx(async (tx) => {
+									const current = await tx.get(schedules, { schedule: row.schedule });
+									if (current && matches(current))
+										tx.update(
+											schedules,
+											{ schedule: row.schedule },
+											{ idleSince: epochNow(), nextAt: epochOf(Date.now() + 15_000) },
+										);
+								}, ctx);
+								return false;
+							}
+							const { busy, idleFor, mainInput } = await evidence();
+							return self.tx(async (tx) => {
+								const current = await tx.get(schedules, { schedule: row.schedule });
+								if (!current || current.workflow?.trigger.kind !== "idle" || !matches(current)) return false;
+								const now = Date.now();
+								const needed = idleRemaining(
+									current.workflow.trigger.minutes * 60_000,
+									idleFor,
+									now - (current.idleSince ?? current.madeAt),
+								);
+								const armed = current.idleInput === undefined || mainInput > current.idleInput;
+								if (armed && !busy && needed <= 0) {
+									eligibleInput = mainInput;
+									return true;
+								}
+								const delay = !armed ? 15_000 : busy ? 2_000 : Math.min(Math.max(needed, 100), 15_000);
+								tx.update(schedules, { schedule: row.schedule }, { nextAt: epochOf(now + delay) });
+								return false;
+							}, ctx);
+						},
+						claim: async (conversation) => {
+							const expired = graceReason();
+							if (expired) {
+								await settle("skip", expired);
+								return undefined;
+							}
+							if (recovered && row.occurrence) {
+								if (conversation === row.occurrence.conversation) return row.occurrence;
+								await settle("skip", "Pinned main conversation changed");
+								return undefined;
+							}
+							const occurrence = await self.tx(async (tx) => {
+								const current = await tx.get(schedules, { schedule: row.schedule });
+								if (
+									!current ||
+									!matches(current) ||
+									current.inFlight ||
+									current.workflow?.action.kind === "command"
+								)
+									return undefined;
+								const action = current.workflow?.action ?? {
+									kind: "prompt" as const,
+									prompt: taskText({ ...current, workflow: undefined }).slice(0, SAID_MAX),
+								};
+								const occurrence: Occurrence = {
+									id,
+									conversation,
+									slot: slot ?? row.nextAt,
+									action,
+									name: `${current.workflow ? "Workflow" : "Schedule"}: ${current.name}`,
+								};
+								tx.put(ledger, {
+									id,
+									schedule: row.schedule,
+									session: row.session,
+									startedAt,
+									summary: { ...summary, conversation },
+									phase: "claimed",
+									folder: pinnedTarget?.folder,
+								});
+								tx.update(
+									schedules,
+									{ schedule: row.schedule },
+									{
+										occurrence,
+										inFlight: true,
+										...(!manual && idle ? { idleInput: eligibleInput, idleSince: startedAt } : {}),
+									},
+								);
+								return occurrence;
+							}, ctx);
+							claimed = occurrence !== undefined;
+							return occurrence;
+						},
+						defer,
+						settle,
+						dispatch: async () => {
+							const mark = (phase: string, diagnostics?: PrecheckDiagnostics) =>
+								self.tx(async (tx) => {
+									const current = await tx.get(schedules, { schedule: row.schedule });
+									const entry = await tx.get(ledger, { id });
+									if (
+										!entry ||
+										!current ||
+										!matches(current) ||
+										current.revision !== row.revision ||
+										(!manual && current.paused)
+									)
+										return false;
+									tx.put(ledger, { ...entry, phase, diagnostics: diagnostics ?? entry.diagnostics });
+									return true;
+								}, ctx);
+							if (!manual && row.precheck && recovered?.phase !== "checked") {
+								if (!(await mark("launch"))) {
+									await settle("skip", "Definition changed");
+									return false;
+								}
+								const result = await executePrecheck(row, () => mark("launch"), ctx);
+								if (result.outcome === "offline") {
+									await defer();
+									return false;
+								}
+								if (!(await mark("checked", result))) {
+									await settle("skip", "Definition changed");
+									return false;
+								}
+								if (result.outcome !== "pass") {
+									await settle(
+										result.outcome === "unknown" ? "unknown" : "skip",
+										`Precheck · ${result.outcome}`,
+									);
+									return false;
+								}
+							}
+							const target = await location(row.session, ctx);
+							if (target?.machine !== pinnedTarget?.machine || target?.folder !== pinnedTarget?.folder) {
+								await settle("skip", "Target changed");
+								return false;
+							}
+							if (
+								manual &&
+								row.approval &&
+								(!target ||
+									(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !==
+										row.approval.identity)
+							) {
+								await settle("skip", "Target changed");
+								return false;
+							}
+							if (!manual && row.precheck && !(await approved(row.session, row.approval, ctx))) {
+								await settle("skip", "Precheck approval or target changed");
+								return false;
+							}
+							const expired = recovered ? graceReason() : undefined;
+							if (expired) {
+								await settle("skip", expired);
+								return false;
+							}
+							if (await mark("dispatch")) return true;
+							await settle("skip", "Definition changed");
+							return false;
+						},
+					},
+					ctx,
+				);
+			})();
 			void attempt
 				.catch((error) => {
 					if (!ctx.abortSignal?.aborted) reportError(`automation: workflow ${row.schedule}`, error, ctx);
 				})
 				.finally(() => {
 					running.delete(row.schedule);
-					// An attempt that ended (a reload) closed its timer: its successor arms its own.
-					if (ctx.abortSignal?.aborted !== true) arm(due.value);
+					if (!ctx.abortSignal?.aborted) arm(due.value);
 				});
 		};
-
-		/**
-		 * Writes how run `kind` of `schedule` went (`error`: `""` for sent), at `at`: its count and times, and for a slot's
-		 * run the next slot after `at` (a one-off: none, it is done), unless the schedule's next run changed meanwhile (a
-		 * change, a resume). `gone`: the session is no more, the schedule goes with it.
-		 */
-		const ran = (
-			schedule: ScheduleId,
-			kind: RunKind,
-			outcome: { readonly error: string; readonly gone: boolean },
-			ctx: Ctx<PiRoamPrincipal>,
-		) =>
-			self.tx(async (tx) => {
-				const row = await tx.get(schedules, { schedule });
-				if (row === undefined) return;
-				if (outcome.gone) {
-					tx.delete(schedules, { schedule });
-					return;
-				}
-				const at = epochNow();
-				const moved = kind.kind === "slot" && row.nextAt === kind.due;
-				tx.update(
-					schedules,
-					{ schedule },
-					{
-						lastAt: at,
-						runs: row.runs + 1,
-						lastError: outcome.error,
-						...(moved ? { nextAt: epochOf(afterRun(kind.due, row.every, at)) } : {}),
-					},
-				);
-			}, ctx);
 
 		// Its current rows first, then each change: a schedule made, changed, paused or run moves the timer.
 		self.on(due, ({ value }) => arm(value));
 		self.on(recovering, () => arm(due.value));
 
 		/** Schedule `schedule` within `scope`, in `tx`; refused as unknown outside it. */
-		const inScope = async (tx: Tx, schedule: ScheduleId, scope: Scope): Promise<ScheduleRow> => {
+		const inScope = async (tx: Tx, schedule: ScheduleId, scope: Scope): Promise<StoredRow> => {
 			const row = await tx.get(schedules, { schedule });
 			if (
 				row === undefined ||
-				row.workflow !== undefined ||
-				(scope.kind === "session" && row.session !== scope.session)
+				row.workflow?.action.kind === "command" ||
+				(scope.kind === "session" && (row.session !== scope.session || row.workflow !== undefined))
 			)
 				throw noSchedule(schedule);
 			return row;
@@ -370,27 +850,68 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const update = (
 			schedule: ScheduleId,
 			scope: Scope,
-			fields: (row: ScheduleRow, now: EpochMs) => Partial<ScheduleRow>,
+			fields: (row: StoredRow, now: EpochMs) => Partial<StoredRow>,
 			ctx: Ctx<PiRoamPrincipal>,
 		) =>
 			self.tx(async (tx) => {
 				const row = await inScope(tx, schedule, scope);
-				const changed = fields(row, epochNow());
+				const changed = { ...fields(row, epochNow()), revision: row.revision + 1 };
 				tx.update(schedules, { schedule }, changed);
-				return { ...row, ...changed };
+				return { ...row, ...changed, workflow: undefined };
 			}, ctx);
 
 		const configured = async (tx: Tx, schedule: ScheduleId, session: SessionId) => {
 			const row = await tx.get(schedules, { schedule });
-			if (row?.workflow === undefined || row.session !== session) throw noSchedule(schedule);
+			if (row?.workflow?.action.kind !== "prompt" || row.session !== session) throw noSchedule(schedule);
 			return row;
 		};
 
 		return {
-			all: self.derive([all], ([rows]) => ({
-				rows: rows.slice(0, OVERVIEW_MAX).map(({ occurrence: _occurrence, idleInput: _idleInput, ...row }) => row),
+			all: self.derive([all, connections], ([rows, machines]) => ({
+				rows: rows
+					.filter((row) => row.workflow?.action.kind !== "command")
+					.slice(0, OVERVIEW_MAX)
+					.map(
+						({
+							workflow,
+							occurrence: _occurrence,
+							approval: _approval,
+							precheck,
+							graceMinutes,
+							targetHost,
+							targetHostLabel,
+							targetFolder,
+							idleSince: _idleSince,
+							idleInput: _idleInput,
+							...row
+						}) => ({
+							...row,
+							...(workflow
+								? { workflow: asWorkflow({ ...row, workflow, precheck, graceMinutes }).definition }
+								: {}),
+							...(targetHost
+								? { host: targetHost, reachable: machines.status(targetHost as MachineId) !== "unavailable" }
+								: {}),
+							...(targetFolder ? { folder: targetFolder } : {}),
+							...(targetHostLabel ? { hostLabel: targetHostLabel } : {}),
+						}),
+					),
 				more: rows.length > OVERVIEW_MAX,
 			})),
+			runs: self.derive([history], ([rows]) =>
+				rows
+					.filter((row) => Date.now() - row.startedAt <= RETENTION_MS)
+					.map((row) =>
+						row.phase === "settled"
+							? row.summary
+							: (({ conversation: _conversation, ...summary }) => summary)(row.summary),
+					),
+			),
+			diagnostics: async ({ run }, ctx) => {
+				const entry = await self.tx((tx) => tx.get(ledger, { id: run }), ctx);
+				if (!entry || !entry.diagnostics || Date.now() - entry.startedAt > RETENTION_MS) return null;
+				return (await existingSessions([entry.session], ctx)).has(entry.session) ? entry.diagnostics : null;
+			},
 			make: ({ session, name, prompt, every, first, soonest }, ctx) =>
 				self.tx(async (tx) => {
 					if (every === ONCE) soonEnough(first, soonest);
@@ -409,6 +930,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						paused: false,
 						nextAt: first,
 						inFlight: false,
+						revision: 0,
 						lastAt: epochOf(0),
 						runs: 0,
 						lastError: "",
@@ -420,50 +942,34 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			workflows: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
-					return items.filter((row) => row.workflow !== undefined).map(asWorkflow);
+					return items.filter((row) => row.workflow?.action.kind === "prompt").map(asWorkflow);
 				}, ctx),
-			commands: ({ session }, ctx) =>
-				runtime.value.host.root(async (root) => (await root.get(CommandWorker, { session })).list({}, root), ctx),
-			saveWorkflow: async ({ session, schedule, definition, confirmed }, ctx) => {
-				const command = definition.action.kind === "command" ? definition.action.command : undefined;
-				const check =
-					command === undefined
-						? undefined
-						: await runtime.value.host.root(async (root) => {
-								const worker = await root.get(CommandWorker, { session });
-								const description = (await worker.list({}, root)).find(
-									({ id, version }) => id === command.id && version === command.version,
-								);
-								return {
-									description,
-									valid: description !== undefined && (await worker.validate(command, root)),
-								};
-							}, ctx);
+			target: ({ session, actor }, ctx) => describeTarget(session, actor, ctx),
+			testPrecheck: ({ session, actor, precheck, confirmed }, ctx) =>
+				testPrecheck(session, actor, precheck, confirmed, ctx),
+			saveWorkflow: async ({ session, actor, schedule, definition, confirmed }, ctx) => {
+				const { precheck, graceMinutes: minutes, ...workflow } = definition;
+				const graceMinutes =
+					definition.trigger.kind === "idle" ? undefined : (minutes ?? (schedule === undefined ? 720 : undefined));
+				const approval = await approve(session, actor, precheck, confirmed, ctx);
+				const target = approval ?? (await location(session, ctx));
+				const targetHost = target?.machine;
+				const targetHostLabel = targetHost
+					? ((await things.nameOf({ thing: targetHost as ThingId }, ctx)) ?? undefined)
+					: undefined;
+				const targetFolder = target?.folder;
 				return self.tx(async (tx) => {
 					const prior = schedule === undefined ? undefined : await configured(tx, schedule, session);
-					if (command !== undefined && check !== undefined) {
-						const previous = prior?.workflow?.action;
-						const unchanged =
-							previous?.kind === "command" &&
-							previous.command.id === command.id &&
-							previous.command.version === command.version &&
-							previous.command.argument === command.argument;
-						const { description, valid } = check;
-						if (description === undefined) {
-							if (!unchanged) throw invalid("args", `automation: command is unavailable: ${command.id}`);
-						} else {
-							if (!valid) throw invalid("args", `automation: invalid arguments for ${description.label}`);
-							if (!unchanged && description.confirm !== undefined && !confirmed)
-								throw invalid("args", `automation: confirm unattended ${description.label} before saving`);
-						}
-					}
+					if (prior?.precheck && !approval && !(await owner(actor, ctx)))
+						throw invalid("args", "automation: owner required to change precheck");
 					if (schedule !== undefined && prior !== undefined) {
 						const row = prior;
 						const triggerChanged = JSON.stringify(row.workflow!.trigger) !== JSON.stringify(definition.trigger);
 						const nextAt = epochOf(
 							definition.trigger.kind === "idle"
 								? Date.now()
-								: triggerChanged
+								: triggerChanged ||
+										(definition.trigger.kind === "delay" && row.paused && row.nextAt <= Date.now())
 									? firstWorkflowSlot(definition.trigger, Date.now())
 									: row.nextAt,
 						);
@@ -472,7 +978,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							{ schedule },
 							{
 								name: definition.name,
-								workflow: definition,
+								revision: row.revision + 1,
+								workflow,
+								precheck,
+								graceMinutes,
+								approval,
+								targetHost,
+								targetHostLabel,
+								targetFolder,
 								nextAt,
 								idleInput: definition.trigger.kind === "idle" ? row.idleInput : undefined,
 								idleSince:
@@ -483,7 +996,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 										: undefined,
 							},
 						);
-						return asWorkflow({ ...row, workflow: definition, nextAt });
+						return asWorkflow({ ...row, workflow, precheck, graceMinutes, approval, nextAt });
 					}
 					const { items } = await tx.page(schedules, ofSession(session), SCHEDULES_MAX);
 					if (items.length >= SCHEDULES_MAX)
@@ -492,12 +1005,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						schedule: uuidv7() as ScheduleId,
 						session,
 						name: definition.name,
-						workflow: definition,
+						workflow,
+						precheck,
+						graceMinutes,
+						approval,
+						targetHost,
+						targetHostLabel,
+						targetFolder,
 						prompt: "",
 						every: ONCE,
 						paused: true,
 						nextAt: epochOf(firstWorkflowSlot(definition.trigger, Date.now())),
 						inFlight: false,
+						revision: 0,
 						lastAt: epochOf(0),
 						runs: 0,
 						lastError: "",
@@ -507,27 +1027,36 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					return asWorkflow(row);
 				}, ctx);
 			},
-			enableWorkflow: ({ session, schedule, enabled }, ctx) =>
+			enableWorkflow: async ({ session, schedule, enabled, actor }, ctx) => {
+				const prior = await self.tx((tx) => configured(tx, schedule, session), ctx);
+				if (prior.precheck && (!actor || !(await owner(actor, ctx))))
+					throw invalid("args", "automation: owner required to change precheck state");
+				if (enabled && prior.precheck) {
+					if (!actor || !(await usableApproval(prior, actor, ctx)))
+						throw invalid("args", "automation: review precheck approval before enabling");
+				}
+				return self.tx(async (tx) => {
+					const row = await configured(tx, schedule, session);
+					if (row.revision !== prior.revision) throw invalid("args", "automation: definition changed");
+					const fields = enabled ? resumeFields(row, Date.now()) : { paused: true };
+					tx.update(schedules, { schedule }, { ...fields, revision: row.revision + 1 });
+					return asWorkflow({ ...row, ...fields });
+				}, ctx);
+			},
+			removeWorkflow: ({ session, schedule, actor }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await configured(tx, schedule, session);
-					const now = Date.now();
-					const trigger = row.workflow!.trigger;
-					const due = enabled && trigger.kind === "idle" ? { nextAt: epochOf(now), idleSince: epochOf(now) } : {};
-					tx.update(schedules, { schedule }, { paused: !enabled, ...due });
-					return asWorkflow({ ...row, paused: !enabled });
-				}, ctx),
-			removeWorkflow: ({ session, schedule }, ctx) =>
-				self.tx(async (tx) => {
-					await configured(tx, schedule, session);
+					if (row.precheck && !(await owner(actor, ctx)))
+						throw invalid("args", "automation: owner required to delete a precheck");
 					tx.delete(schedules, { schedule });
 					return null;
 				}, ctx),
 			ofSession: ({ session }, ctx) =>
 				self.tx(
 					async (tx) =>
-						(await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items.filter(
-							(row) => row.workflow === undefined,
-						),
+						(await tx.page(schedules, ofSession(session), SCHEDULES_MAX)).items
+							.filter((row) => row.workflow === undefined)
+							.map((row) => ({ ...row, workflow: undefined })),
 					ctx,
 				),
 			change: ({ schedule, scope, name, prompt, every, next, soonest }, ctx) =>
@@ -561,27 +1090,41 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				),
-			// Its runs missed while paused aren't caught up: the next one is the first slot after now. A one-off whose time
-			// passed meanwhile runs at once: its one run never happened.
-			resume: ({ schedule, scope }, ctx) =>
-				update(
+			resume: async ({ schedule, scope, actor }, ctx) => {
+				const prior = await self.tx((tx) => inScope(tx, schedule, scope), ctx);
+				if (prior.precheck && (!actor || !(await usableApproval(prior, actor, ctx))))
+					throw invalid("args", "automation: review precheck approval before enabling");
+				return update(
 					schedule,
 					scope,
 					(row, now) => {
-						if (isDone(row.nextAt)) throw done(schedule, "resume");
-						const missed = row.nextAt <= now && row.every !== ONCE;
-						return {
-							paused: false,
-							...(missed ? { nextAt: epochOf(nextSlot(row.nextAt, row.every, now)) } : {}),
-						};
+						if (row.revision !== prior.revision) throw invalid("args", "automation: definition changed");
+						return resumeFields(row, now);
 					},
 					ctx,
-				),
+				);
+			},
 			run: async ({ schedule, scope }, ctx) => {
 				const row = await self.tx((tx) => inScope(tx, schedule, scope), ctx);
 				// Not waited for: the agents asking run in the session it wakes, and their run must not wait on its next.
+				if (running.has(schedule) || row.inFlight) throw invalid("args", "automation: Busy");
+				const target = await location(row.session, ctx).catch(() => {
+					throw invalid("args", "automation: Host unavailable");
+				});
+				if (row.targetHost && (target?.machine !== row.targetHost || target?.folder !== row.targetFolder))
+					throw invalid("args", "automation: target changed");
+				if (target && !(await reachable(target, ctx))) throw invalid("args", "automation: Host unavailable");
+				if (
+					row.approval &&
+					(!target ||
+						target.machine !== row.approval.machine ||
+						target.folder !== row.approval.folder ||
+						(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !==
+							row.approval.identity)
+				)
+					throw invalid("args", "automation: target changed");
 				start(row, { kind: "now", at: epochNow() }, await live);
-				return row;
+				return { ...row, workflow: undefined };
 			},
 			remove: ({ schedule, scope }, ctx) =>
 				self.tx(async (tx) => {
@@ -613,10 +1156,35 @@ function done(schedule: ScheduleId, verb: "pause" | "resume") {
 	);
 }
 
-/** Resolves once `ctx` is aborted (the attempt ended). */
-function untilAborted(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
-	const signal = ctx.abortSignal;
-	if (signal === undefined) return new Promise(() => {});
-	if (signal.aborted) return Promise.resolve();
-	return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+function latestSlot(row: StoredRow, now: number): number {
+	const trigger = row.workflow?.trigger;
+	if (trigger?.kind === "cron") {
+		const cron = parseCron(trigger.expression, trigger.timeZone);
+		// Find the last occurrence using monotonic nextCron rather than walking an outage backlog.
+		let low: number = row.nextAt,
+			high = now;
+		while (low < high) {
+			const mid = Math.ceil((low + high) / 2);
+			if (nextCron(cron, mid - 1) <= now) low = mid;
+			else high = mid - 1;
+		}
+		return low;
+	}
+	const every = trigger?.kind === "interval" ? trigger.minutes : row.every;
+	return every > 0
+		? row.nextAt + Math.floor(Math.max(0, now - row.nextAt) / (every * 60_000)) * every * 60_000
+		: row.nextAt;
+}
+
+function resumeFields(row: StoredRow, now: number): { paused: boolean; nextAt?: EpochMs; idleSince?: EpochMs } {
+	const trigger = row.workflow?.trigger;
+	if (trigger?.kind === "idle") return { paused: false, nextAt: epochOf(now), idleSince: epochOf(now) };
+	if (isDone(row.nextAt)) throw done(row.schedule, "resume");
+	if (!row.paused || row.nextAt > now) return { paused: false };
+	if (trigger?.kind === "delay") throw invalid("args", "automation: set a new time to resume this one-shot");
+	if (!trigger && row.every === ONCE) return { paused: false }; // Legacy tool API.
+	return {
+		paused: false,
+		nextAt: epochOf(trigger ? followingWorkflowSlot(trigger, row.nextAt, now) : nextSlot(row.nextAt, row.every, now)),
+	};
 }

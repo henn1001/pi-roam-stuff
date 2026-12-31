@@ -9,6 +9,7 @@ import {
 	method,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	Server,
 	SessionId,
@@ -16,9 +17,17 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { automationPlugin } from "./plugin.ts";
 
-import { NAME_MAX, PROMPT_MAX, ScheduleId, WorkflowDefinition, WorkflowOutcome } from "./workflow.ts";
+import {
+	NAME_MAX,
+	PROMPT_MAX,
+	PrecheckDiagnostics,
+	ScheduleId,
+	WorkflowDefinition,
+	WorkflowOutcome,
+} from "./workflow.ts";
 
 export { ScheduleId } from "./workflow.ts";
 
@@ -46,6 +55,10 @@ export const ScheduleRow = obj({
 	workflow: opt(WorkflowDefinition),
 	outcome: opt(WorkflowOutcome),
 	inFlight: opt(bool()),
+	host: opt(str()),
+	hostLabel: opt(str()),
+	folder: opt(str()),
+	reachable: opt(bool()),
 });
 
 /** A schedule as the store keeps it (see `ScheduleRow`). */
@@ -129,6 +142,26 @@ export const Overview = obj({ rows: arr(ScheduleRow), more: bool() });
 /** Every schedule of the Pi (see `Overview`). */
 export type Overview = Static<typeof Overview>;
 
+export const AutomationRun = obj({
+	id: str(),
+	schedule: ScheduleId,
+	automationName: str(),
+	session: SessionId,
+	host: str(),
+	hostLabel: opt(str()),
+	revision: int(),
+	source: oneOf("scheduled", "catch-up", "manual"),
+	slot: opt(EpochMs),
+	timeZone: opt(str()),
+	startedAt: EpochMs,
+	endedAt: opt(EpochMs),
+	outcome: opt(WorkflowOutcome),
+	reason: str(),
+	conversation: opt(ConversationKey),
+});
+export type AutomationRun = Static<typeof AutomationRun>;
+export const AutomationRuns = arr(AutomationRun);
+
 /**
  * Every schedule of the Pi for its owners (the coding app's rail): `schedules`, live; `pause`, `resume`, `run` (now,
  * once) and `remove` one by id.
@@ -138,8 +171,9 @@ export const AutomationOverview = automationPlugin.remote("overview", {
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { schedules: Overview },
+	state: { schedules: Overview, runs: AutomationRuns },
 	methods: {
+		diagnostics: method(obj({ run: str() }), union([PrecheckDiagnostics, nul()])),
 		pause: method(OneSchedule, nul()),
 		resume: method(OneSchedule, nul()),
 		run: method(OneSchedule, nul()),
