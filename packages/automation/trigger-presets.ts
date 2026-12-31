@@ -1,18 +1,23 @@
 import type { WorkflowTrigger } from "./workflow.ts";
 
-export const TRIGGER_OPTIONS = [
-	["hourly", "Hourly"],
-	["daily", "Daily"],
-	["weekdays", "Weekdays"],
-	["weekly", "Weekly"],
-	["delay", "Once after a delay"],
-	["interval", "Custom interval"],
-	["idle", "After idle"],
-	["cron", "Custom cron"],
+export const TRIGGER_GROUPS = [
+	["One-time", [["delay", "After a delay"]]],
+	[
+		"Recurring",
+		[
+			["hourly", "Hourly"],
+			["daily", "Daily"],
+			["weekdays", "Weekdays"],
+			["weekly", "Weekly"],
+			["interval", "Fixed interval"],
+			["cron", "Cron schedule"],
+		],
+	],
+	["Session activity", [["idle", "When the session goes idle"]]],
 ] as const;
 
 export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
-export type TriggerOption = (typeof TRIGGER_OPTIONS)[number][0];
+export type TriggerOption = (typeof TRIGGER_GROUPS)[number][1][number][0];
 
 /** The editor's controls. Only the existing WorkflowTrigger union is saved. */
 type TriggerFields = {

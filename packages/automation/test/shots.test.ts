@@ -181,6 +181,16 @@ it("leaves the README's screenshots", BROWSER, async (test) => {
 		await b.type(`${dialog} input[id$="-name"]`, "Release check");
 		await select(b, `${dialog} select`, review);
 		await b.type(`${dialog} textarea`, "Check the release checklist.");
+		assert.deepEqual(
+			await b.evaluate(`Array.from(document.querySelectorAll('${dialog} optgroup'), group => [
+				group.label, Array.from(group.children, option => option.textContent.trim())
+			])`),
+			[
+				["One-time", ["After a delay"]],
+				["Recurring", ["Hourly", "Daily", "Weekdays", "Weekly", "Fixed interval", "Cron schedule"]],
+				["Session activity", ["When the session goes idle"]],
+			],
+		);
 		await select(b, `${dialog} select:has(option[value="weekly"])`, "weekly");
 		await shot(b, "2-editor");
 		await b.click(`${dialog} button[type="submit"]`);

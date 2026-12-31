@@ -8,7 +8,7 @@ import { AutomationSessions } from "./contract.ts";
 import {
 	DAYS,
 	isCalendar,
-	TRIGGER_OPTIONS,
+	TRIGGER_GROUPS,
 	type TriggerOption,
 	triggerFields,
 	workflowTrigger,
@@ -252,20 +252,15 @@ export function WorkflowDialog({
 														setTrigger({ ...trigger, kind, minutes: kind === "delay" ? "10" : "30" });
 													}}
 												>
-													<optgroup label="Presets">
-														{TRIGGER_OPTIONS.slice(0, 4).map(([kind, label]) => (
-															<option key={kind} value={kind}>
-																{label}
-															</option>
-														))}
-													</optgroup>
-													<optgroup label="Other triggers">
-														{TRIGGER_OPTIONS.slice(4).map(([kind, label]) => (
-															<option key={kind} value={kind}>
-																{label}
-															</option>
-														))}
-													</optgroup>
+													{TRIGGER_GROUPS.map(([group, options]) => (
+														<optgroup key={group} label={group}>
+															{options.map(([kind, label]) => (
+																<option key={kind} value={kind}>
+																	{label}
+																</option>
+															))}
+														</optgroup>
+													))}
 												</select>
 											</label>
 											<div className={styles.pair}>
@@ -549,7 +544,7 @@ const TRIGGER_HINTS: Record<TriggerOption, string> = {
 	delay: "Runs once after the configured delay.",
 	interval: "Runs at regular intervals (at least 15 minutes).",
 	cron: "Use a five-field expression and an IANA time zone.",
-	idle: "Runs once after the full idle interval. New main-conversation input or Continue re-arms it.",
+	idle: "Runs once per idle period. New main-conversation input or Continue re-arms it.",
 };
 
 function SessionPicker({
