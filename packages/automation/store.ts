@@ -99,6 +99,7 @@ const SchedulesV3 = evolveTable(SchedulesV2, (table) =>
 		),
 );
 
+const HOST_SHELL_APPROVAL = "host-shell:";
 const Approval = obj({ owner: str(), machine: str(), folder: str(), identity: str() });
 const Schedules = evolveTable(SchedulesV3, (table) =>
 	table
@@ -244,6 +245,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				shellAllowed: support === "supported",
 			};
 		};
+		const machineIdentity = (target: PrecheckTarget, ctx: Ctx<PiRoamPrincipal>) =>
+			runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx);
+		const sameApprovedMachine = async (target: PrecheckTarget, stored: string, ctx: Ctx<PiRoamPrincipal>) => {
+			const identity = await machineIdentity(target, ctx);
+			// Run now bypasses prechecks, but still checks the SSH destination even for old approvals.
+			return identity !== null && (stored === identity || stored === HOST_SHELL_APPROVAL + identity);
+		};
 		const approve = async (
 			session: SessionId,
 			actor: PersonId,
@@ -257,7 +265,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			const target = await location(session, ctx);
 			if (!target || !(await existingSessions([session], ctx)).has(session) || !(await allowed(actor, target, ctx)))
 				throw invalid("args", "automation: shell authorization required on this host");
-			const identity = await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx);
+			const identity = await machineIdentity(target, ctx);
 			if (identity === null) throw invalid("args", "automation: cannot identify precheck host");
 			const support = await executor.support(target, ctx);
 			if (support !== "supported")
@@ -265,19 +273,23 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					"args",
 					support === "offline" ? "automation: Host unavailable" : "automation: Precheck unsupported on this host",
 				);
-			if ((await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !== identity)
-				throw invalid("args", "automation: target changed");
-			return { owner: actor, machine: target.machine, folder: target.folder, identity };
+			if ((await machineIdentity(target, ctx)) !== identity) throw invalid("args", "automation: target changed");
+			return {
+				owner: actor,
+				machine: target.machine,
+				folder: target.folder,
+				identity: HOST_SHELL_APPROVAL + identity,
+			};
 		};
 		const approved = async (session: SessionId, approval: StoredRow["approval"], ctx: Ctx<PiRoamPrincipal>) => {
-			if (!approval) return false;
+			if (!approval?.identity.startsWith(HOST_SHELL_APPROVAL)) return false;
 			const target = await location(session, ctx);
 			return (
 				!!target &&
 				target.machine === approval.machine &&
 				target.folder === approval.folder &&
 				(await allowed(approval.owner as PersonId, target, ctx)) &&
-				(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) === approval.identity
+				(await machineIdentity(target, ctx)) === approval.identity.slice(HOST_SHELL_APPROVAL.length)
 			);
 		};
 		const usableApproval = async (row: StoredRow, actor: PersonId, ctx: Ctx<PiRoamPrincipal>) => {
@@ -792,9 +804,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							if (
 								manual &&
 								row.approval &&
-								(!target ||
-									(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !==
-										row.approval.identity)
+								(!target || !(await sameApprovedMachine(target, row.approval.identity, ctx)))
 							) {
 								await settle("skip", "Target changed");
 								return false;
@@ -1109,8 +1119,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					(!target ||
 						target.machine !== row.approval.machine ||
 						target.folder !== row.approval.folder ||
-						(await runtime.value.host.root((root) => precheckMachineIdentity(target, root), ctx)) !==
-							row.approval.identity)
+						!(await sameApprovedMachine(target, row.approval.identity, ctx)))
 				)
 					throw invalid("args", "automation: target changed");
 				start(row, { kind: "now", at: epochNow() }, await live);

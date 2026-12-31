@@ -74,7 +74,7 @@ function outputCapture() {
 /** Server reach supplies transport only. The caller owns approval and must never authorize as the server. */
 export function createPrecheckExecutor(things: Reference<typeof Things>, keep: () => MachineKeep) {
 	async function resolve(target: PrecheckTarget, ctx: Context): Promise<MachineHost | "offline" | "unsupported"> {
-		if (!target.folder.startsWith("/") || target.folder.includes("\0")) return "unsupported";
+		if (!target.folder || target.folder.includes("\0")) return "unsupported";
 		const current = keep();
 		let host: MachineHost | undefined;
 		try {
@@ -94,28 +94,7 @@ export function createPrecheckExecutor(things: Reference<typeof Things>, keep: (
 		} catch {
 			return "offline";
 		}
-		if (!host || host.platform !== "posix") return "unsupported";
-		// The API's POSIX platform also includes macOS. Use only a fixed, clean probe, never editor input.
-		try {
-			const stdout = outputCapture();
-			const probe = await host.env.exec(
-				["/bin/bash", "--noprofile", "--norc", "-c", "exec uname -s"],
-				{
-					inheritEnv: false,
-					env: { PATH: "/usr/bin:/bin", LANG: "C" },
-					timeout: 5,
-					onOutput: (text, _ctx, { stream }) => {
-						if (stream === "stdout") stdout.append(text);
-					},
-				},
-				ctx,
-			);
-			if (!probe.ok)
-				return probe.error.code === "unknown" || probe.error.code === "aborted" ? "offline" : "unsupported";
-			return probe.value.exitCode === 0 && stdout.text.trim() === "Linux" ? host : "unsupported";
-		} catch {
-			return "offline";
-		}
+		return host ?? "unsupported";
 	}
 
 	return {
@@ -147,14 +126,13 @@ export function createPrecheckExecutor(things: Reference<typeof Things>, keep: (
 				return { outcome: "denied" };
 			}
 			try {
-				// The environment owns the deadline and kills the command group. This is not a sandbox:
-				// detached services can escape. Do not retry on a lost exec reply.
+				// Pi owns the timeout. This is not a sandbox; do not retry on a lost exec reply.
 				const result = await host.env.exec(
-					["/bin/bash", "--noprofile", "--norc", "-c", command],
+					command,
 					{
 						cwd: target.folder,
 						inheritEnv: false,
-						env: { HOME: host.home, PATH: "/usr/bin:/bin", LANG: "C" },
+						env: { HOME: host.home, LANG: "C" },
 						timeout: timeoutSeconds,
 						onOutput: (text, _ctx, { stream }) => (stream === "stdout" ? stdout : stderr).append(text),
 					},

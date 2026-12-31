@@ -118,10 +118,15 @@ Authorized people SHALL see schedule state and the latest dispatch outcome: Acce
 - **THEN** the plugin records a manual run without invoking the precheck, consuming a one-shot, or moving the next slot.
 
 ### Requirement: Gate automatic prompts on an owner-approved precheck
-The plugin SHALL run an optional approved Bash precheck noninteractively on the session's exact supported Linux machine and working folder. It SHALL NOT fall back to another machine. It SHALL recheck approval and target identity before shell launch and prompt dispatch. Session Configure alone SHALL NOT grant shell authorization. The timeout SHALL stop the command's process group, not processes that detach from it.
+The plugin SHALL run optional approved prechecks noninteractively using Pi's shell and configured timeout on the session's exact machine and working folder. It SHALL NOT restrict the host OS or fall back to another machine. It SHALL recheck approval and target identity before shell launch and prompt dispatch. Session Configure alone SHALL NOT grant shell authorization.
+
+#### Scenario: Use the session host's shell
+- **WHEN** a scheduled prompt is due and Pi can run the approved command through the session host's shell
+- **THEN** the plugin runs it in the session's working folder without imposing a Linux or Bash requirement of its own
+- **AND** the prompt proceeds only if the command exits with status zero.
 
 #### Scenario: Reject a check that does not pass
-- **WHEN** a precheck exits nonzero, times out, or fails to launch
+- **WHEN** a precheck exits nonzero, times out, or fails to launch, including when Pi cannot find a shell
 - **THEN** the scheduler does not send the prompt and shows a skipped run with a reason.
 
 #### Scenario: Lose contact after submission
@@ -130,11 +135,15 @@ The plugin SHALL run an optional approved Bash precheck noninteractively on the 
 
 #### Scenario: Test a precheck
 - **WHEN** an authorized owner confirms Test precheck
-- **THEN** the plugin executes the draft command without sending a prompt or changing the schedule.
+- **THEN** the plugin executes the draft command through the same host shell without sending a prompt or changing the schedule.
 
 #### Scenario: Invalidate approval when the target changes
 - **WHEN** the session moves to another host or folder, or the configured SSH destination changes
 - **THEN** the precheck requires new approval; the scheduler does not run it against the new target under the old approval.
+
+#### Scenario: Upgrade a precheck approved under the fixed Bash executor
+- **WHEN** a stored precheck still has approval from the fixed Bash executor
+- **THEN** the schedule definition remains intact, but the scheduler does not execute the check or send its automatic prompt until the owner confirms the precheck again.
 
 ### Requirement: Keep run history separate from the transcript
 Automation SHALL show a separate bounded history of scheduled, catch-up and manual runs. It SHALL record the target, timing, result and reason. Bounded precheck output SHALL be available only to authorized owners in run details or the private precheck test result. Precheck output SHALL NOT appear in a prompt, transcript or overview payload.

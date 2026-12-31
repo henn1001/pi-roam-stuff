@@ -391,7 +391,7 @@ export function WorkflowDialog({
 												</>
 											)}
 											<label className={styles.field} htmlFor={`${fieldPrefix}-command`}>
-												<span>Bash command</span>
+												<span>Shell command</span>
 												<TextArea
 													id={`${fieldPrefix}-command`}
 													maxLength={20000}
@@ -406,12 +406,12 @@ export function WorkflowDialog({
 											</label>
 											<p className={styles.hint}>
 												{!session
-													? "Select a session to check whether its host supports prechecks."
+													? "Select a session to check access to its host."
 													: !currentTarget
 														? "Precheck requires a resolved session host."
 														: !shellAllowed
 															? "Precheck requires a supported host and Pi owner approval with Use access to that machine."
-															: "Runs on this host with access to its files and network. Exit 0 sends the prompt. Other exits and timeouts skip it."}
+															: "Runs through Pi’s shell on this host, with access to its files and network. Only exit 0 lets the prompt proceed."}
 											</p>
 											<div className={styles.precheckActions}>
 												<label className={styles.field}>
