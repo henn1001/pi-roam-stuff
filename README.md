@@ -17,13 +17,6 @@ pi-roam plugin install https://github.com/henn1001/pi-roam-stuff.git --yes
 
 Pi updates the source as a unit; its plugins can be switched on or off individually.
 
-## Notes
+## Roadmap
 
-Each note records its status: implemented, research, or not planned.
-
-- [Ask user](docs/ask-user.md)
-- [Browser plugin](docs/browser-plugin.md)
-- [Git and worktree management](docs/git-and-worktrees.md)
-- [Sandboxing](docs/sandboxing-plugin.md)
-- [Scheduled automation](docs/scheduled-automation.md)
-- [Subagent profiles](docs/subagent-profiles.md)
+See the [Pi Roam capability index](docs/README.md) for what fits today, what is missing, and related research.
