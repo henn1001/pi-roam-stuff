@@ -314,6 +314,10 @@ it("leaves the README's screenshots", BROWSER, async (test) => {
 		await b.click('[data-detail-row]:not([data-detail-row=""])');
 		await b.wait(`document.querySelector("[data-automation-section]")?.textContent.includes("Actual start")`);
 		await shot(b, "6-run-detail");
+		await b.click("[data-automation-section] details > summary");
+		await b.wait(
+			`document.querySelector("[data-automation-section] details[open]")?.textContent.includes("No precheck diagnostics available.")`,
+		);
 		await b.evaluate(
 			`Array.from(document.querySelectorAll("[data-automation-section] a")).find(a => a.textContent.trim() === "Open session").click()`,
 		);

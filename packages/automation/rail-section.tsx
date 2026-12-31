@@ -36,7 +36,7 @@ import { automationPlugin } from "./plugin.ts";
 
 import { everyText, isDone } from "./slots.ts";
 import { DAYS, triggerFields } from "./trigger-presets.ts";
-import { DEFAULT_GRACE_MINUTES, WorkflowSettings, workflowOutcomeLabel } from "./workflow.ts";
+import { DEFAULT_GRACE_MINUTES, type PrecheckDiagnostics, WorkflowSettings, workflowOutcomeLabel } from "./workflow.ts";
 import { WorkflowDialog } from "./workflow-editor.tsx";
 
 export const AutomationsView = automationPlugin.view("overview");
@@ -430,7 +430,12 @@ export function AutomationsPage() {
 						)}
 
 						{detail.kind === "run" && run && (
-							<RunDetail key={run.id} run={run} sessionName={sessionName(run.session)} />
+							<RunDetail
+								key={run.id}
+								run={run}
+								sessionName={sessionName(run.session)}
+								loadDiagnostics={(ctx) => overview.diagnostics({ run: run.id }, ctx)}
+							/>
 						)}
 					</>
 				) : (
@@ -835,13 +840,19 @@ function useHeldEachSession(sessions: readonly WorkspaceId[]): Map<WorkspaceId, 
 	);
 }
 
-function RunDetail({ run, sessionName }: { run: AutomationRun; sessionName: string }) {
+function RunDetail({
+	run,
+	sessionName,
+	loadDiagnostics,
+}: {
+	run: AutomationRun;
+	sessionName: string;
+	loadDiagnostics: (ctx: Context) => Promise<PrecheckDiagnostics | null>;
+}) {
 	const links = useLinks();
 	const sessionTarget: Target = { kind: "workspace", workspace: run.session as unknown as WorkspaceId };
-	const hold = useHeld(AutomationOverview, {}, []);
-	const overview = hold.kind === "ready" ? hold.held.plain : undefined;
 	const action = useAction();
-	const [diagnostics, setDiagnostics] = useState<import("./workflow.ts").PrecheckDiagnostics | null>();
+	const [diagnostics, setDiagnostics] = useState<PrecheckDiagnostics | null>();
 	return (
 		<div className={styles.details}>
 			<p className={styles.hint}>
@@ -876,21 +887,16 @@ function RunDetail({ run, sessionName }: { run: AutomationRun; sessionName: stri
 				)}
 			</section>
 			{run.source !== "manual" && !run.reason?.toLowerCase().includes("bypass") && (
-				<details className={styles.detailCard}>
+				<details
+					className={styles.detailCard}
+					onToggle={(event) => {
+						if (event.currentTarget.open && diagnostics === undefined && !action.pending) {
+							void action.run(async (ctx) => setDiagnostics(await loadDiagnostics(ctx)));
+						}
+					}}
+				>
 					<summary>Precheck diagnostics</summary>
-					{diagnostics === undefined && (
-						<Button
-							hierarchy="secondary"
-							pending={action.pending}
-							disabled={!overview}
-							onClick={() =>
-								overview &&
-								action.run(async (ctx) => setDiagnostics(await overview.diagnostics({ run: run.id }, ctx)))
-							}
-						>
-							Show diagnostics
-						</Button>
-					)}
+					{action.pending && <output>Loading diagnostics…</output>}
 					{diagnostics === null && <p>No precheck diagnostics available.</p>}
 					{diagnostics && (
 						<>
